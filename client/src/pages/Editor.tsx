@@ -69,13 +69,6 @@ export default function Editor() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
 
-  // Sync loop state to audio element
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.loop = isLooping;
-    }
-  }, [isLooping]);
 
   // Sync isPlaying state with audio element
   useEffect(() => {
@@ -430,6 +423,22 @@ export default function Editor() {
     }
   }, [currentTimeMs]);
 
+  const handleTimeUpdate = useCallback((audio: HTMLAudioElement) => {
+    const currentMs = Math.floor(audio.currentTime * 1000);
+    setCurrentTimeMs(currentMs);
+    
+    // Handle line looping
+    if (isLooping && activeLineId && isPlaying) {
+      const activeLine = lines.find((l) => l.id === activeLineId);
+      if (activeLine && activeLine.startMs !== null && activeLine.endMs !== null) {
+        // Check if we've passed the end of the current line
+        if (currentMs >= activeLine.endMs) {
+          audio.currentTime = activeLine.startMs / 1000;
+        }
+      }
+    }
+  }, [isLooping, activeLineId, lines, isPlaying]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
@@ -616,10 +625,7 @@ export default function Editor() {
           }}
           onCanPlay={() => console.log("Audio can play")}
           onPlay={() => console.log("Audio started playing")}
-          onTimeUpdate={(e) => {
-            const audio = e.currentTarget;
-            setCurrentTimeMs(Math.floor(audio.currentTime * 1000));
-          }}
+          onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
           onLoadedMetadata={(e) => {
             const audio = e.currentTarget;
             setAudioDuration(Math.floor(audio.duration * 1000));
