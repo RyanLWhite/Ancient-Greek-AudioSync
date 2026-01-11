@@ -69,11 +69,13 @@ export function registerObjectStorageRoutes(app: Express): void {
    *
    * This serves files from object storage. For public files, no auth needed.
    * For protected files, add authentication middleware and ACL checks.
+   * Supports HTTP Range requests for audio/video seeking.
    */
   app.get("/objects/:objectPath(*)", async (req, res) => {
     try {
       const objectFile = await objectStorageService.getObjectEntityFile(req.path);
-      await objectStorageService.downloadObject(objectFile, res);
+      const rangeHeader = req.headers.range;
+      await objectStorageService.downloadObject(objectFile, res, 3600, rangeHeader);
     } catch (error) {
       console.error("Error serving object:", error);
       if (error instanceof ObjectNotFoundError) {

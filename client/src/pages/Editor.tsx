@@ -86,14 +86,17 @@ export default function Editor() {
     }
 
     if (isPlaying) {
-      // Apply any pending seek before playing
-      if (pendingSeekRef.current !== null) {
-        audio.currentTime = pendingSeekRef.current / 1000;
-        pendingSeekRef.current = null;
-      }
+      // Capture the pending seek time before clearing it
+      const seekTimeMs = pendingSeekRef.current;
+      pendingSeekRef.current = null;
       
       // Check if audio is ready to play
       if (audio.readyState >= 2) {
+        // Apply pending seek before playing
+        if (seekTimeMs !== null) {
+          console.log("Seeking to:", seekTimeMs / 1000, "seconds");
+          audio.currentTime = seekTimeMs / 1000;
+        }
         audio.play().catch((err) => {
           console.error("Error playing audio:", err);
           toast.error("Could not play audio");
@@ -101,11 +104,11 @@ export default function Editor() {
         });
       } else {
         // Wait for enough data to play
-        const seekTime = pendingSeekRef.current;
         const handleCanPlay = () => {
-          // Apply seek time again when audio is ready
-          if (seekTime !== null) {
-            audio.currentTime = seekTime / 1000;
+          // Apply seek time when audio is ready
+          if (seekTimeMs !== null) {
+            console.log("Seeking after canplay to:", seekTimeMs / 1000, "seconds");
+            audio.currentTime = seekTimeMs / 1000;
           }
           audio.play().catch((err) => {
             console.error("Error playing audio after canplay:", err);
