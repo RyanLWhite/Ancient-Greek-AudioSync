@@ -1,0 +1,360 @@
+
+# Product Requirements Document (PRD)
+## Product: Ancient Greek Audio–Text Timestamping & Playback Tool
+**Version:** 0.1  
+**Date:** 2026-01-11  
+**Owner:** (You)  
+**Primary users:** Individuals studying/working with Ancient Greek texts + corresponding audio recordings  
+**Platform:** Web app (frontend) + Python backend  
+**Collaboration:** Not required (users are siloed)
+
+---
+
+## 1. Problem Statement
+Users have long audio recordings (often covering ~500 lines of Ancient Greek text) and need to create a precise, hierarchical mapping between the audio timeline and editable text. They need:
+- A fast workflow to create timestamps while listening.
+- A hierarchical structure: **Sections** (paragraph/speech chunks) and **Lines** (sentence-ish segments ~3–10 seconds).
+- Synchronized playback for verification and study.
+- Exportable timestamp data and an audio-splitting utility to generate training data for TTS.
+
+---
+
+## 2. Goals & Non-Goals
+
+### 2.1 Goals
+1. Enable users to upload a large audio file and a text file, then create a **two-level timestamp hierarchy**:
+   - **Sections**: start/end timestamps for logical chunks.
+   - **Lines**: start/end timestamps for smaller segments within sections.
+2. Provide a **high-efficiency timestamping UX**:
+   - Hotkeys for mark start/end, navigation, playback control.
+   - Variable speed, rewind, looping.
+   - Manual timestamp editing for fine adjustments.
+3. Support **editable text** including:
+   - Within-line edits (diacritics, character corrections).
+   - Reflow edits (split/merge lines, insert/delete lines).
+4. Export a **YAML manifest** containing:
+   - Audio asset reference
+   - Sections and lines with timestamps and stable IDs
+5. Provide backend capability to **slice audio** via ffmpeg using the manifest (or DB data) to produce smaller audio segments for downstream TTS training.
+6. Multi-user system with private per-user audio storage.
+
+### 2.2 Non-Goals (for MVP)
+- Real-time collaboration / concurrent editing.
+- Automatic forced alignment (ASR-based alignment) as a primary workflow (may be future enhancement).
+- Full TTS training pipeline integration (only produce segments + manifest).
+- Public sharing of copyrighted audio.
+
+---
+
+## 3. User Personas & Use Cases
+
+### 3.1 Persona: Independent Scholar / Student
+- Has purchased audio recordings and a text edition.
+- Wants to break audio into manageable study units and verify alignment.
+- Needs to correct text (diacritics, editorial changes) while timestamping.
+
+### 3.2 Primary Use Cases
+1. **Create project** with text + audio.
+2. **Define sections** to navigate large audio/text.
+3. **Timestamp lines** within a section using hotkeys while listening.
+4. **Verify** by playing section or line-by-line with synchronized highlighting.
+5. **Edit text** (including reflow) and resolve timestamp impacts.
+6. **Export YAML** and optionally run **audio slicing** to generate segment files.
+
+---
+
+## 4. Key Concepts & Data Model Requirements
+
+### 4.1 Hierarchy
+- A **Project** contains:
+  - One (MVP) audio asset
+  - A text document represented as ordered **Line objects**
+  - **Sections** that reference contiguous ranges of lines
+  - **Line timestamps** that must be contained within their parent section timestamps (enforced by default with override capability)
+
+### 4.2 Stable Identity & Reflow Edits
+Because text will be edited and reflowed, timestamps must not rely on line numbers or raw character offsets.
+
+**Decision:** Each line is a first-class object with a stable `line_id` (UUID). Ordering is maintained via an explicit `position` field.
+
+#### Split behavior (confirmed)
+- **Split line** → first half keeps timestamps; second half gets blank timestamps and is flagged `needs_review=true`.
+
+#### Merge behavior (MVP proposal)
+- **Merge lines** → merged line keeps the earliest start and latest end if both exist; mark `needs_review=true`.
+  - (Exact merge policy can be refined; MVP can simply clear timestamps and flag.)
+
+### 4.3 Timestamp Contiguity
+Default workflow: contiguous timestamps.
+- When user marks end of current line, next line start auto-sets to same time (unless overridden).
+- Users can override and set explicit start/end times per line/section.
+
+---
+
+## 5. Functional Requirements
+
+## 5.1 Authentication & Accounts
+- Users can sign up, log in, log out.
+- Password reset (MVP optional but recommended).
+- Each user’s projects and audio are private.
+
+## 5.2 Project Management
+- Create project:
+  - Project name
+  - Upload/import text
+  - Upload audio
+- List projects
+- Open project
+- Delete project (with confirmation; deletes associated audio/segments)
+
+## 5.3 Text Import & Representation
+### 5.3.1 Input format (MVP)
+- User uploads a plain text file.
+- Newlines represent initial line breaks.
+- Section dividers are indicated by a markdown-like marker, e.g.:
+  - `## Section Title` (or `## any text here`)
+- On import:
+  - Create `Section` objects based on dividers.
+  - Create `Line` objects for each line of text.
+  - Associate lines to sections by range.
+
+### 5.3.2 Text Editing
+- Edit line text inline.
+- Insert new line above/below.
+- Delete line.
+- Split line at cursor:
+  - First half retains timestamps; second half blank + flagged.
+- Merge with previous/next line (optional for MVP; can be phase 2).
+- Unicode support for polytonic Greek and diacritics.
+
+### 5.3.3 Output markup text file (MVP)
+- Export a text file that labels each line with its stable ID, e.g.:
+  - `[line: <uuid>] <text>`
+- Export should preserve section headers.
+
+## 5.4 Audio Upload & Storage
+### 5.4.1 Requirements
+- Support large audio files.
+- Private per-user storage.
+- Efficient upload without routing large files through Python server.
+
+### 5.4.2 Decision (from ADR)
+- Store audio in object storage (S3 or compatible).
+- Use browser direct-to-storage multipart upload with presigned URLs.
+- Backend stores metadata and issues presigned GET URLs for playback.
+
+### 5.4.3 Supported formats (MVP)
+- Accept common formats: mp3, m4a, wav.
+- Store original; optionally transcode for processing later.
+
+## 5.5 Timestamping UX (Core)
+### 5.5.1 Playback controls
+- Play/Pause
+- Rewind 2 seconds
+- Variable speed (slower/faster)
+- Loop current line (toggle)
+- Jump to time by clicking a timeline bar
+- Jump to section start by clicking section list item
+
+### 5.5.2 Hotkeys (MVP)
+User-configurable later; for MVP define defaults:
+- Space: Play/Pause
+- Left arrow: Rewind 2s
+- `[` / `]`: Slower/Faster
+- `S`: Mark Start (for current selection: section or line)
+- `E`: Mark End (for current selection)
+- Up/Down: Prev/Next line
+- (Optional) Shift+Up/Down: Prev/Next section
+
+### 5.5.3 Marking semantics
+- When marking line end:
+  - Set current line `end_ms = current_audio_time`
+  - If contiguity mode enabled and next line has no start override:
+    - Set next line `start_ms = current_audio_time`
+- When marking line start:
+  - Set current line `start_ms = current_audio_time`
+- Similar behavior for sections.
+
+### 5.5.4 Manual editing
+- Each section and line shows editable `start_ms` and `end_ms` (or mm:ss.mmm UI).
+- Small adjustments via +/- buttons (e.g., ±50ms, ±200ms) (optional).
+- Validation warnings for:
+  - end < start
+  - line outside section bounds (warning by default; allow override)
+
+### 5.5.5 Needs-review flags
+- Lines created by split get `needs_review=true`.
+- UI provides a filter/view to jump through flagged items.
+
+## 5.6 Sections
+- Create/edit/delete sections.
+- Section has:
+  - Title
+  - Start/end timestamps
+  - Range of lines (contiguous)
+- Reorder sections (optional; can be phase 2 if complex).
+- Clicking a section:
+  - Scrolls text to section start
+  - Jumps audio to section start
+  - Optionally sets playback loop to section bounds
+
+## 5.7 Synchronized Playback & Verification
+- When playing a line:
+  - Highlight current line in text.
+  - Auto-scroll to keep it visible.
+- “Play line” button per line:
+  - Plays from line start to line end, then stops (or advances).
+- “Play section” button:
+  - Plays from section start to section end.
+
+## 5.8 Export
+### 5.8.1 YAML manifest export (required)
+Export includes:
+- Project metadata
+- Audio asset reference (object key, original filename, duration if known)
+- Sections with IDs, titles, line ranges, timestamps
+- Lines with IDs, text, timestamps, flags, section association
+
+**Example schema (illustrative):**
+```yaml
+project:
+  id: "..."
+  title: "Iliad Book 1"
+audio:
+  id: "..."
+  storage: "s3"
+  bucket: "..."
+  key: "users/<user_id>/audio/<audio_id>/original.mp3"
+  original_filename: "iliad1.mp3"
+  duration_ms: 1234567
+sections:
+  - id: "sec-uuid"
+    title: "## Chryses appeals"
+    start_ms: 12000
+    end_ms: 98000
+    line_ids: ["line-1", "line-2", "..."]
+lines:
+  - id: "line-uuid"
+    section_id: "sec-uuid"
+    position: 10
+    text: "ἄνδρα μοι ἔννεπε, Μοῦσα..."
+    start_ms: 12000
+    end_ms: 16000
+    needs_review: false
+```
+
+### 5.8.2 Audio slicing export (MVP optional but planned)
+- Backend endpoint to trigger slicing job.
+- Uses ffmpeg to produce:
+  - Per-line audio segments (and optionally per-section)
+  - Standardized output format TBD (likely WAV mono 16k for TTS, but configurable)
+- Store segments in object storage under project path.
+- Export a segment index (YAML/JSON) mapping segment file → line_id → text.
+
+---
+
+## 6. Non-Functional Requirements
+
+### 6.1 Performance
+- UI must remain responsive with ~500+ lines.
+- Audio playback should start quickly (streaming via presigned URL).
+- Timeline scrubbing should be smooth.
+
+### 6.2 Reliability
+- Multipart upload supports large files and reduces failure risk.
+- Autosave edits and timestamps (at least every N seconds or on change).
+
+### 6.3 Security & Privacy
+- Audio files are private per user.
+- No public bucket access.
+- Presigned URLs expire quickly (5–15 minutes).
+- Authorization checks on every project/audio access.
+
+### 6.4 Compatibility
+- Modern browsers (Chrome/Firefox/Safari latest).
+- Unicode-safe text editing.
+
+### 6.5 Accessibility (basic)
+- Keyboard-first workflow supported.
+- Visible focus states for current line/section.
+
+---
+
+## 7. UX / UI Requirements (MVP Layout Proposal)
+
+### 7.1 Main Editor Screen
+- **Left pane:** Section list + line list (editable text)
+  - Section headers visible
+  - Lines displayed with timestamps and flags
+- **Right pane:** Audio controls
+  - Play/pause, speed, rewind, loop toggles
+  - Current time display
+  - Mark start/end buttons (mirroring hotkeys)
+- **Bottom:** Timeline bar
+  - Click to seek
+  - Section markers (optional for MVP)
+
+### 7.2 Navigation
+- Clicking a line selects it (current target for mark start/end).
+- Up/Down hotkeys move selection.
+- Clicking section jumps audio to section start and scrolls text.
+
+---
+
+## 8. Validation Rules (Default)
+- `start_ms` and `end_ms` must be integers (ms).
+- `end_ms >= start_ms` (error if violated).
+- Line timestamps should be within section timestamps (warning by default; allow override).
+- Contiguity mode:
+  - If enabled, auto-fill next start on end mark.
+  - If user manually edits a start/end, mark as overridden (optional field).
+
+---
+
+## 9. Analytics / Telemetry (Optional)
+- Track time spent timestamping, number of lines completed, upload failures.
+- Must not log audio content; only metadata.
+
+---
+
+## 10. MVP Scope Checklist
+**Must have**
+- Auth + user projects
+- Upload text + parse sections/lines
+- Upload large audio to private storage (multipart direct-to-S3)
+- Editor: line editing + split line behavior + delete/insert
+- Timestamping: hotkeys, manual edits, contiguity default
+- Section timestamps stored and editable
+- Timeline seek + section jump
+- YAML export (sections + lines + audio reference)
+
+**Nice to have**
+- Needs-review workflow view
+- Loop line/section
+- Backend ffmpeg slicing job + segment storage
+- Waveform visualization
+
+---
+
+## 11. Open Questions / Decisions Needed
+1. **Audio size expectations** (max and typical) to finalize upload chunk sizing and timeouts.
+2. **One audio per project** (MVP) vs multiple audio assets per project (future).
+3. **Merge lines policy** (keep timestamps vs clear + flag).
+4. **Timestamp override semantics**: how to represent “contiguity auto-filled” vs “user-set”.
+5. **Segment output format** for TTS (WAV mono 16k?) once pipeline is known.
+
+---
+
+## 12. Milestones (Suggested)
+1. **M1: Project + Text Editor**
+   - Import text, parse sections, edit lines, split lines, export labeled text.
+2. **M2: Audio Upload + Playback**
+   - Direct-to-storage upload, playback via presigned URL, timeline seek.
+3. **M3: Timestamping**
+   - Hotkeys, contiguity mode, section/line timestamps, validation warnings.
+4. **M4: Export**
+   - YAML manifest export.
+5. **M5: Slicing (optional MVP+)**
+   - ffmpeg slicing job, segment storage, segment index export.
+
+---
