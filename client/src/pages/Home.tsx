@@ -181,7 +181,7 @@ function ProjectsPage() {
   });
 
   const createProjectMutation = useMutation({
-    mutationFn: async (data: { title: string; audioFilename: string; textContent: string }) => {
+    mutationFn: async (data: { title: string; audioFilename: string; audioStorageKey?: string; textContent: string }) => {
       const res = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -259,14 +259,49 @@ function ProjectsPage() {
   const handleCreateProject = async () => {
     if (!textFile || !audioFile || !newProjectName.trim()) return;
 
-    // Read text file content
-    const textContent = await textFile.file.text();
+    try {
+      // Step 1: Upload audio file to object storage
+      const urlResponse = await fetch("/api/uploads/request-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: audioFile.name,
+          size: audioFile.size,
+          contentType: audioFile.type || "audio/mpeg",
+        }),
+      });
 
-    createProjectMutation.mutate({
-      title: newProjectName.trim(),
-      audioFilename: audioFile.name,
-      textContent,
-    });
+      if (!urlResponse.ok) {
+        throw new Error("Failed to get upload URL");
+      }
+
+      const { uploadURL, objectPath } = await urlResponse.json();
+
+      // Step 2: Upload file directly to presigned URL
+      const uploadResponse = await fetch(uploadURL, {
+        method: "PUT",
+        body: audioFile.file,
+        headers: { "Content-Type": audioFile.type || "audio/mpeg" },
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error("Failed to upload audio file");
+      }
+
+      // Step 3: Read text file content
+      const textContent = await textFile.file.text();
+
+      // Step 4: Create project with audio storage key
+      createProjectMutation.mutate({
+        title: newProjectName.trim(),
+        audioFilename: audioFile.name,
+        audioStorageKey: objectPath,
+        textContent,
+      });
+    } catch (error: any) {
+      toast.error(error.message || "Failed to upload audio");
+    }
   };
 
   const resetForm = () => {

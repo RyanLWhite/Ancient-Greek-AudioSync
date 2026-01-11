@@ -78,6 +78,7 @@ export const linesRelations = relations(lines, ({ one }) => ({
 // Insert schemas
 export const insertProjectSchema = createInsertSchema(projects).omit({
   id: true,
+  userId: true,
   createdAt: true,
   updatedAt: true,
 });

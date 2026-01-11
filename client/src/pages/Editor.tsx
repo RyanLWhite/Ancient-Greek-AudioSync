@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -19,6 +19,7 @@ interface Project {
   userId: string;
   title: string;
   audioFilename: string;
+  audioStorageKey: string | null;
   audioDurationMs: number | null;
   createdAt: string;
   updatedAt: string;
@@ -63,6 +64,8 @@ export default function Editor() {
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [isLooping, setIsLooping] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -231,27 +234,53 @@ export default function Editor() {
     },
   });
 
+  // Sync audio element with playback state
   useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
+    const audio = audioRef.current;
+    if (!audio) return;
 
-    if (isPlaying && project) {
-      interval = setInterval(() => {
-        setCurrentTimeMs((prev) => {
-          const newTime = prev + 100 * playbackSpeed;
-          const maxTime = project.audioDurationMs || 300000;
-          if (newTime >= maxTime) {
-            setIsPlaying(false);
-            return maxTime;
-          }
-          return newTime;
-        });
-      }, 100);
+    if (isPlaying) {
+      audio.play().catch(() => {});
+    } else {
+      audio.pause();
     }
+  }, [isPlaying]);
+
+  // Sync playback speed
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
+
+  // Update current time from audio element
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    const handleTimeUpdate = () => {
+      setCurrentTimeMs(Math.floor(audio.currentTime * 1000));
+    };
+
+    const handleLoadedMetadata = () => {
+      setAudioDuration(Math.floor(audio.duration * 1000));
+    };
+
+    const handleEnded = () => {
+      setIsPlaying(false);
+    };
+
+    audio.addEventListener("timeupdate", handleTimeUpdate);
+    audio.addEventListener("loadedmetadata", handleLoadedMetadata);
+    audio.addEventListener("ended", handleEnded);
 
     return () => {
-      if (interval) clearInterval(interval);
+      audio.removeEventListener("timeupdate", handleTimeUpdate);
+      audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      audio.removeEventListener("ended", handleEnded);
     };
-  }, [isPlaying, playbackSpeed, project]);
+  }, [project]);
 
   const handleSectionClick = useCallback(
     (sectionId: string) => {
@@ -349,15 +378,25 @@ export default function Editor() {
 
   const handleSeek = useCallback(
     (ms: number) => {
-      const maxTime = project?.audioDurationMs || 300000;
-      setCurrentTimeMs(Math.max(0, Math.min(ms, maxTime)));
+      const audio = audioRef.current;
+      const maxTime = audioDuration || project?.audioDurationMs || 300000;
+      const clampedMs = Math.max(0, Math.min(ms, maxTime));
+      setCurrentTimeMs(clampedMs);
+      if (audio) {
+        audio.currentTime = clampedMs / 1000;
+      }
     },
-    [project]
+    [project, audioDuration]
   );
 
   const handleRewind = useCallback(() => {
-    setCurrentTimeMs((prev) => Math.max(0, prev - 2000));
-  }, []);
+    const audio = audioRef.current;
+    const newTime = Math.max(0, currentTimeMs - 2000);
+    setCurrentTimeMs(newTime);
+    if (audio) {
+      audio.currentTime = newTime / 1000;
+    }
+  }, [currentTimeMs]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -428,9 +467,12 @@ export default function Editor() {
   ]);
 
   const handleExport = useCallback(() => {
-    console.log("Exporting YAML manifest...");
-    toast.info("YAML export coming soon!");
-  }, []);
+    if (!params.projectId) return;
+    
+    // Trigger download by opening the export URL
+    window.open(`/api/projects/${params.projectId}/export/yaml`, "_blank");
+    toast.success("YAML manifest exported!");
+  }, [params.projectId]);
 
   if (authLoading || projectLoading || sectionsLoading || linesLoading) {
     return (
@@ -453,8 +495,18 @@ export default function Editor() {
     );
   }
 
+  const audioSrc = project.audioStorageKey || "";
+
   return (
     <div className="h-screen flex flex-col bg-background grain">
+      {audioSrc && (
+        <audio
+          ref={audioRef}
+          src={audioSrc}
+          preload="metadata"
+          className="hidden"
+        />
+      )}
       <ProjectHeader
         project={project}
         hasUnsavedChanges={hasUnsavedChanges}
@@ -501,7 +553,7 @@ export default function Editor() {
             <div className="h-full p-4 bg-background overflow-auto scrollbar-thin">
               <AudioControls
                 currentTimeMs={currentTimeMs}
-                durationMs={project.audioDurationMs || 300000}
+                durationMs={audioDuration || project.audioDurationMs || 300000}
                 isPlaying={isPlaying}
                 playbackSpeed={playbackSpeed}
                 isLooping={isLooping}

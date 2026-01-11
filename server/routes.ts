@@ -61,10 +61,11 @@ export async function registerRoutes(
       const createSchema = z.object({
         title: z.string().min(1),
         audioFilename: z.string().min(1),
+        audioStorageKey: z.string().optional(),
         textContent: z.string().min(1),
       });
 
-      const { title, audioFilename, textContent } = createSchema.parse(req.body);
+      const { title, audioFilename, audioStorageKey, textContent } = createSchema.parse(req.body);
 
       // Parse text file
       const parsed = parseTextFile(textContent);
@@ -73,7 +74,7 @@ export async function registerRoutes(
       const project = await storage.createProject(userId, {
         title,
         audioFilename,
-        audioStorageKey: null,
+        audioStorageKey: audioStorageKey || null,
         audioDurationMs: null,
       });
 
@@ -299,6 +300,72 @@ export async function registerRoutes(
       }
       console.error("Error reordering lines:", error);
       res.status(500).json({ message: "Failed to reorder lines" });
+    }
+  });
+
+  // ===== EXPORT =====
+
+  // Export project as YAML manifest
+  app.get("/api/projects/:projectId/export/yaml", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // Verify project ownership
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const sections = await storage.getSectionsByProject(req.params.projectId);
+      const lines = await storage.getLinesByProject(req.params.projectId);
+
+      // Build YAML structure
+      const formatTimestamp = (ms: number | null) => {
+        if (ms === null) return null;
+        const totalSeconds = ms / 1000;
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = (totalSeconds % 60).toFixed(2);
+        return `${minutes}:${seconds.padStart(5, "0")}`;
+      };
+
+      let yaml = `# Logion Audio-Text Manifest\n`;
+      yaml += `# Project: ${project.title}\n`;
+      yaml += `# Audio: ${project.audioFilename}\n`;
+      yaml += `# Generated: ${new Date().toISOString()}\n\n`;
+      yaml += `project:\n`;
+      yaml += `  title: "${project.title}"\n`;
+      yaml += `  audio_file: "${project.audioFilename}"\n`;
+      if (project.audioStorageKey) {
+        yaml += `  audio_storage_key: "${project.audioStorageKey}"\n`;
+      }
+      yaml += `\nsections:\n`;
+
+      for (const section of sections) {
+        const sectionLines = lines.filter((l) => l.sectionId === section.id);
+        yaml += `  - title: "${section.title.replace(/^##\s*/, "")}"\n`;
+        if (section.startMs !== null || section.endMs !== null) {
+          yaml += `    start: ${formatTimestamp(section.startMs) || "null"}\n`;
+          yaml += `    end: ${formatTimestamp(section.endMs) || "null"}\n`;
+        }
+        yaml += `    lines:\n`;
+        
+        for (const line of sectionLines) {
+          yaml += `      - text: "${line.text.replace(/"/g, '\\"')}"\n`;
+          yaml += `        start: ${formatTimestamp(line.startMs) || "null"}\n`;
+          yaml += `        end: ${formatTimestamp(line.endMs) || "null"}\n`;
+          yaml += `        position: ${line.position}\n`;
+          if (line.needsReview) {
+            yaml += `        needs_review: true\n`;
+          }
+        }
+      }
+
+      res.setHeader("Content-Type", "text/yaml");
+      res.setHeader("Content-Disposition", `attachment; filename="${project.title.replace(/[^a-z0-9]/gi, "_")}_manifest.yaml"`);
+      res.send(yaml);
+    } catch (error) {
+      console.error("Error exporting YAML:", error);
+      res.status(500).json({ message: "Failed to export YAML" });
     }
   });
 
