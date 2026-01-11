@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "wouter";
+import { useState, useRef, DragEvent } from "react";
+import { Link, useLocation } from "wouter";
 import { mockProjects, Project, formatDuration } from "@/lib/mockData";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -21,12 +21,77 @@ import {
   ArrowRight,
   Upload,
   FileText,
+  Check,
+  X,
 } from "lucide-react";
 
+interface DroppedFile {
+  name: string;
+  size: number;
+  type: string;
+}
+
 export default function Home() {
+  const [, navigate] = useLocation();
   const [projects] = useState<Project[]>(mockProjects);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
+  const [textFile, setTextFile] = useState<DroppedFile | null>(null);
+  const [audioFile, setAudioFile] = useState<DroppedFile | null>(null);
+  const [textDragOver, setTextDragOver] = useState(false);
+  const [audioDragOver, setAudioDragOver] = useState(false);
+
+  const textInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  const handleTextDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setTextDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file && (file.type === "text/plain" || file.name.endsWith(".txt"))) {
+      setTextFile({ name: file.name, size: file.size, type: file.type });
+    }
+  };
+
+  const handleAudioDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setAudioDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file && (file.type.startsWith("audio/") || /\.(mp3|m4a|wav)$/i.test(file.name))) {
+      setAudioFile({ name: file.name, size: file.size, type: file.type });
+    }
+  };
+
+  const handleTextInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setTextFile({ name: file.name, size: file.size, type: file.type });
+    }
+  };
+
+  const handleAudioInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setAudioFile({ name: file.name, size: file.size, type: file.type });
+    }
+  };
+
+  const handleCreateProject = () => {
+    navigate("/project/proj-new");
+    setIsCreateOpen(false);
+  };
+
+  const resetForm = () => {
+    setNewProjectName("");
+    setTextFile(null);
+    setAudioFile(null);
+  };
 
   return (
     <div className="min-h-screen bg-background grain">
@@ -46,7 +111,10 @@ export default function Home() {
             </div>
           </div>
 
-          <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+          <Dialog open={isCreateOpen} onOpenChange={(open) => {
+            setIsCreateOpen(open);
+            if (!open) resetForm();
+          }}>
             <DialogTrigger asChild>
               <Button data-testid="button-new-project" className="gap-2">
                 <Plus className="h-4 w-4" />
@@ -73,42 +141,133 @@ export default function Home() {
 
                 <div className="space-y-2">
                   <Label>Text File</Label>
-                  <div
-                    data-testid="dropzone-text"
-                    className="border-2 border-dashed border-border rounded-lg p-6 text-center hover:border-primary/50 hover:bg-primary/5 transition-colors cursor-pointer"
-                  >
-                    <FileText className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                    <p className="text-sm text-muted-foreground">
-                      Drop text file here or click to browse
-                    </p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">
-                      Plain text with ## section markers
-                    </p>
-                  </div>
+                  <input
+                    ref={textInputRef}
+                    type="file"
+                    accept=".txt,text/plain"
+                    className="hidden"
+                    onChange={handleTextInputChange}
+                  />
+                  {textFile ? (
+                    <div
+                      data-testid="dropzone-text-filled"
+                      className="border-2 border-primary/50 bg-primary/5 rounded-lg p-4 flex items-center gap-3"
+                    >
+                      <div className="h-10 w-10 rounded-lg bg-primary/20 flex items-center justify-center">
+                        <FileText className="h-5 w-5 text-primary" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">
+                          {textFile.name}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatFileSize(textFile.size)}
+                        </p>
+                      </div>
+                      <Button
+                        data-testid="button-remove-text"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                        onClick={() => setTextFile(null)}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="dropzone-text"
+                      onDragOver={(e) => { e.preventDefault(); setTextDragOver(true); }}
+                      onDragLeave={() => setTextDragOver(false)}
+                      onDrop={handleTextDrop}
+                      onClick={() => textInputRef.current?.click()}
+                      className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer ${
+                        textDragOver
+                          ? "border-primary bg-primary/10"
+                          : "border-border hover:border-primary/50 hover:bg-primary/5"
+                      }`}
+                    >
+                      <FileText className={`h-8 w-8 mx-auto mb-2 ${textDragOver ? "text-primary" : "text-muted-foreground"}`} />
+                      <p className="text-sm text-muted-foreground">
+                        {textDragOver ? "Drop to upload" : "Drop text file here or click to browse"}
+                      </p>
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        Plain text with ## section markers
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-2">
                   <Label>Audio File</Label>
-                  <div
-                    data-testid="dropzone-audio"
-                    className="border-2 border-dashed border-border rounded-lg p-6 text-center hover:border-primary/50 hover:bg-primary/5 transition-colors cursor-pointer"
-                  >
-                    <Music className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                    <p className="text-sm text-muted-foreground">
-                      Drop audio file here or click to browse
-                    </p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">
-                      MP3, M4A, or WAV (large files supported)
-                    </p>
-                  </div>
+                  <input
+                    ref={audioInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.m4a,.wav"
+                    className="hidden"
+                    onChange={handleAudioInputChange}
+                  />
+                  {audioFile ? (
+                    <div
+                      data-testid="dropzone-audio-filled"
+                      className="border-2 border-primary/50 bg-primary/5 rounded-lg p-4 flex items-center gap-3"
+                    >
+                      <div className="h-10 w-10 rounded-lg bg-primary/20 flex items-center justify-center">
+                        <Music className="h-5 w-5 text-primary" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">
+                          {audioFile.name}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatFileSize(audioFile.size)}
+                        </p>
+                      </div>
+                      <Button
+                        data-testid="button-remove-audio"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                        onClick={() => setAudioFile(null)}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="dropzone-audio"
+                      onDragOver={(e) => { e.preventDefault(); setAudioDragOver(true); }}
+                      onDragLeave={() => setAudioDragOver(false)}
+                      onDrop={handleAudioDrop}
+                      onClick={() => audioInputRef.current?.click()}
+                      className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer ${
+                        audioDragOver
+                          ? "border-primary bg-primary/10"
+                          : "border-border hover:border-primary/50 hover:bg-primary/5"
+                      }`}
+                    >
+                      <Music className={`h-8 w-8 mx-auto mb-2 ${audioDragOver ? "text-primary" : "text-muted-foreground"}`} />
+                      <p className="text-sm text-muted-foreground">
+                        {audioDragOver ? "Drop to upload" : "Drop audio file here or click to browse"}
+                      </p>
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        MP3, M4A, or WAV (large files supported)
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <Button
                   data-testid="button-create-project"
                   className="w-full"
-                  disabled={!newProjectName.trim()}
+                  disabled={!newProjectName.trim() || !textFile || !audioFile}
+                  onClick={handleCreateProject}
                 >
-                  <Upload className="h-4 w-4 mr-2" />
+                  {textFile && audioFile ? (
+                    <Check className="h-4 w-4 mr-2" />
+                  ) : (
+                    <Upload className="h-4 w-4 mr-2" />
+                  )}
                   Create Project
                 </Button>
               </div>
