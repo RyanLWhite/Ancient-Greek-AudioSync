@@ -318,7 +318,11 @@ export default function Editor() {
       setActiveSectionId(sectionId);
       const section = sections.find((s) => s.id === sectionId);
       if (section && section.startMs !== null) {
+        const audio = audioRef.current;
         setCurrentTimeMs(section.startMs);
+        if (audio) {
+          audio.currentTime = section.startMs / 1000;
+        }
       }
       const firstLineInSection = lines.find((l) => l.sectionId === sectionId);
       if (firstLineInSection) {
@@ -333,7 +337,11 @@ export default function Editor() {
       setActiveLineId(lineId);
       const line = lines.find((l) => l.id === lineId);
       if (line && line.startMs !== null) {
+        const audio = audioRef.current;
         setCurrentTimeMs(line.startMs);
+        if (audio) {
+          audio.currentTime = line.startMs / 1000;
+        }
       }
     },
     [lines]
@@ -343,7 +351,11 @@ export default function Editor() {
     (lineId: string) => {
       const line = lines.find((l) => l.id === lineId);
       if (line && line.startMs !== null) {
+        const audio = audioRef.current;
         setCurrentTimeMs(line.startMs);
+        if (audio) {
+          audio.currentTime = line.startMs / 1000;
+        }
         setIsPlaying(true);
       }
     },
