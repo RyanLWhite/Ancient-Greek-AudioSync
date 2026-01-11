@@ -75,6 +75,21 @@ export default function Editor() {
     }
   }, [isLooping]);
 
+  // Sync isPlaying state with audio element
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (isPlaying) {
+      audio.play().catch((err) => {
+        console.error("Error playing audio:", err);
+        setIsPlaying(false);
+      });
+    } else {
+      audio.pause();
+    }
+  }, [isPlaying]);
+
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
       toast.error("Please log in to continue");
@@ -241,18 +256,6 @@ export default function Editor() {
       toast.error("Failed to update section");
     },
   });
-
-  // Sync audio element with playback state
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-
-    if (isPlaying) {
-      audio.play().catch(() => {});
-    } else {
-      audio.pause();
-    }
-  }, [isPlaying]);
 
   // Sync playback speed
   useEffect(() => {
