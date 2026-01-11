@@ -1,6 +1,7 @@
-import { useState, useRef, DragEvent } from "react";
+import { useState, useRef, DragEvent, useEffect } from "react";
 import { Link, useLocation } from "wouter";
-import { mockProjects, Project, formatDuration } from "@/lib/mockData";
+import { useAuth } from "@/hooks/use-auth";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -9,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,17 +25,138 @@ import {
   FileText,
   Check,
   X,
+  LogOut,
 } from "lucide-react";
+import { toast } from "sonner";
+import { isUnauthorizedError } from "@/lib/auth-utils";
 
 interface DroppedFile {
   name: string;
   size: number;
   type: string;
+  file: File;
 }
 
-export default function Home() {
+interface Project {
+  id: string;
+  userId: string;
+  title: string;
+  audioFilename: string;
+  audioDurationMs: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const formatDuration = (ms: number | null) => {
+  if (!ms) return "--:--";
+  const totalSeconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+};
+
+function LandingPage() {
+  return (
+    <div className="min-h-screen bg-background grain flex flex-col">
+      <header className="border-b border-border bg-card/50 backdrop-blur-sm">
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
+              <Scroll className="h-5 w-5 text-primary" />
+            </div>
+            <div>
+              <h1 className="font-serif text-xl font-bold text-foreground tracking-tight">
+                Logion
+              </h1>
+              <p className="text-[10px] text-muted-foreground tracking-widest uppercase">
+                Ancient Greek Audio Timestamping
+              </p>
+            </div>
+          </div>
+
+          <Button asChild data-testid="button-login">
+            <a href="/api/login">Sign In</a>
+          </Button>
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center px-6">
+        <div className="max-w-4xl w-full">
+          <div className="text-center mb-12">
+            <div className="h-20 w-20 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-6">
+              <Scroll className="h-10 w-10 text-primary" />
+            </div>
+            <h2 className="font-serif text-5xl font-bold text-foreground mb-4 tracking-tight">
+              Precision Timestamping for Ancient Greek Audio
+            </h2>
+            <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
+              Create precise line-by-line timestamps for Greek text and audio recordings.
+              Built for scholars, narrators, and TTS training workflows.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-6 mb-12">
+            <Card className="p-6">
+              <div className="h-12 w-12 rounded-lg bg-primary/10 flex items-center justify-center mb-4">
+                <FileText className="h-6 w-6 text-primary" />
+              </div>
+              <h3 className="font-serif text-lg font-semibold text-foreground mb-2">
+                Section Markers
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Upload text with ## section markers for hierarchical organization
+              </p>
+            </Card>
+
+            <Card className="p-6">
+              <div className="h-12 w-12 rounded-lg bg-primary/10 flex items-center justify-center mb-4">
+                <Clock className="h-6 w-6 text-primary" />
+              </div>
+              <h3 className="font-serif text-lg font-semibold text-foreground mb-2">
+                Inline Editing
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Click any timestamp to edit with flexible format parsing (m:ss.cc)
+              </p>
+            </Card>
+
+            <Card className="p-6">
+              <div className="h-12 w-12 rounded-lg bg-primary/10 flex items-center justify-center mb-4">
+                <Upload className="h-6 w-6 text-primary" />
+              </div>
+              <h3 className="font-serif text-lg font-semibold text-foreground mb-2">
+                YAML Export
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Export timestamped manifests for TTS training or audio slicing
+              </p>
+            </Card>
+          </div>
+
+          <div className="text-center">
+            <Button size="lg" asChild className="gap-2">
+              <a href="/api/login">
+                Get Started
+                <ArrowRight className="h-4 w-4" />
+              </a>
+            </Button>
+          </div>
+        </div>
+      </main>
+
+      <footer className="border-t border-border py-6">
+        <div className="max-w-6xl mx-auto px-6 text-center text-sm text-muted-foreground">
+          © 2026 Logion. Built for Classical Greek scholars.
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function ProjectsPage() {
+  const { user } = useAuth();
   const [, navigate] = useLocation();
-  const [projects] = useState<Project[]>(mockProjects);
+  const queryClient = useQueryClient();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [textFile, setTextFile] = useState<DroppedFile | null>(null);
@@ -43,6 +166,57 @@ export default function Home() {
 
   const textInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+
+  const { data: projects = [], isLoading, error } = useQuery<Project[]>({
+    queryKey: ["projects"],
+    queryFn: async () => {
+      const res = await fetch("/api/projects", {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+  });
+
+  const createProjectMutation = useMutation({
+    mutationFn: async (data: { title: string; audioFilename: string; textContent: string }) => {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.message || "Failed to create project");
+      }
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success("Project created successfully!");
+      setIsCreateOpen(false);
+      resetForm();
+      navigate(`/project/${data.project.id}`);
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
+        return;
+      }
+      toast.error(error.message || "Failed to create project");
+    },
+  });
+
+  useEffect(() => {
+    if (error && isUnauthorizedError(error)) {
+      toast.error("Session expired. Redirecting to login...");
+      setTimeout(() => { window.location.href = "/api/login"; }, 500);
+    }
+  }, [error]);
 
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -55,7 +229,7 @@ export default function Home() {
     setTextDragOver(false);
     const file = e.dataTransfer.files[0];
     if (file && (file.type === "text/plain" || file.name.endsWith(".txt"))) {
-      setTextFile({ name: file.name, size: file.size, type: file.type });
+      setTextFile({ name: file.name, size: file.size, type: file.type, file });
     }
   };
 
@@ -64,27 +238,35 @@ export default function Home() {
     setAudioDragOver(false);
     const file = e.dataTransfer.files[0];
     if (file && (file.type.startsWith("audio/") || /\.(mp3|m4a|wav)$/i.test(file.name))) {
-      setAudioFile({ name: file.name, size: file.size, type: file.type });
+      setAudioFile({ name: file.name, size: file.size, type: file.type, file });
     }
   };
 
   const handleTextInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      setTextFile({ name: file.name, size: file.size, type: file.type });
+      setTextFile({ name: file.name, size: file.size, type: file.type, file });
     }
   };
 
   const handleAudioInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      setAudioFile({ name: file.name, size: file.size, type: file.type });
+      setAudioFile({ name: file.name, size: file.size, type: file.type, file });
     }
   };
 
-  const handleCreateProject = () => {
-    navigate("/project/proj-new");
-    setIsCreateOpen(false);
+  const handleCreateProject = async () => {
+    if (!textFile || !audioFile || !newProjectName.trim()) return;
+
+    // Read text file content
+    const textContent = await textFile.file.text();
+
+    createProjectMutation.mutate({
+      title: newProjectName.trim(),
+      audioFilename: audioFile.name,
+      textContent,
+    });
   };
 
   const resetForm = () => {
@@ -92,6 +274,17 @@ export default function Home() {
     setTextFile(null);
     setAudioFile(null);
   };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background grain flex items-center justify-center">
+        <div className="text-center">
+          <div className="h-8 w-8 border-4 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading projects...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background grain">
@@ -111,168 +304,198 @@ export default function Home() {
             </div>
           </div>
 
-          <Dialog open={isCreateOpen} onOpenChange={(open) => {
-            setIsCreateOpen(open);
-            if (!open) resetForm();
-          }}>
-            <DialogTrigger asChild>
-              <Button data-testid="button-new-project" className="gap-2">
-                <Plus className="h-4 w-4" />
-                New Project
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle className="font-serif text-xl">
-                  Create New Project
-                </DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-4">
-                <div className="space-y-2">
-                  <Label htmlFor="project-name">Project Name</Label>
-                  <Input
-                    id="project-name"
-                    data-testid="input-project-name"
-                    placeholder="e.g., Iliad Book 2"
-                    value={newProjectName}
-                    onChange={(e) => setNewProjectName(e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Text File</Label>
-                  <input
-                    ref={textInputRef}
-                    type="file"
-                    accept=".txt,text/plain"
-                    className="hidden"
-                    onChange={handleTextInputChange}
-                  />
-                  {textFile ? (
-                    <div
-                      data-testid="dropzone-text-filled"
-                      className="border-2 border-primary/50 bg-primary/5 rounded-lg p-4 flex items-center gap-3"
-                    >
-                      <div className="h-10 w-10 rounded-lg bg-primary/20 flex items-center justify-center">
-                        <FileText className="h-5 w-5 text-primary" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">
-                          {textFile.name}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {formatFileSize(textFile.size)}
-                        </p>
-                      </div>
-                      <Button
-                        data-testid="button-remove-text"
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                        onClick={() => setTextFile(null)}
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  ) : (
-                    <div
-                      data-testid="dropzone-text"
-                      onDragOver={(e) => { e.preventDefault(); setTextDragOver(true); }}
-                      onDragLeave={() => setTextDragOver(false)}
-                      onDrop={handleTextDrop}
-                      onClick={() => textInputRef.current?.click()}
-                      className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer ${
-                        textDragOver
-                          ? "border-primary bg-primary/10"
-                          : "border-border hover:border-primary/50 hover:bg-primary/5"
-                      }`}
-                    >
-                      <FileText className={`h-8 w-8 mx-auto mb-2 ${textDragOver ? "text-primary" : "text-muted-foreground"}`} />
-                      <p className="text-sm text-muted-foreground">
-                        {textDragOver ? "Drop to upload" : "Drop text file here or click to browse"}
-                      </p>
-                      <p className="text-xs text-muted-foreground/70 mt-1">
-                        Plain text with ## section markers
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Audio File</Label>
-                  <input
-                    ref={audioInputRef}
-                    type="file"
-                    accept="audio/*,.mp3,.m4a,.wav"
-                    className="hidden"
-                    onChange={handleAudioInputChange}
-                  />
-                  {audioFile ? (
-                    <div
-                      data-testid="dropzone-audio-filled"
-                      className="border-2 border-primary/50 bg-primary/5 rounded-lg p-4 flex items-center gap-3"
-                    >
-                      <div className="h-10 w-10 rounded-lg bg-primary/20 flex items-center justify-center">
-                        <Music className="h-5 w-5 text-primary" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">
-                          {audioFile.name}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {formatFileSize(audioFile.size)}
-                        </p>
-                      </div>
-                      <Button
-                        data-testid="button-remove-audio"
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                        onClick={() => setAudioFile(null)}
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  ) : (
-                    <div
-                      data-testid="dropzone-audio"
-                      onDragOver={(e) => { e.preventDefault(); setAudioDragOver(true); }}
-                      onDragLeave={() => setAudioDragOver(false)}
-                      onDrop={handleAudioDrop}
-                      onClick={() => audioInputRef.current?.click()}
-                      className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer ${
-                        audioDragOver
-                          ? "border-primary bg-primary/10"
-                          : "border-border hover:border-primary/50 hover:bg-primary/5"
-                      }`}
-                    >
-                      <Music className={`h-8 w-8 mx-auto mb-2 ${audioDragOver ? "text-primary" : "text-muted-foreground"}`} />
-                      <p className="text-sm text-muted-foreground">
-                        {audioDragOver ? "Drop to upload" : "Drop audio file here or click to browse"}
-                      </p>
-                      <p className="text-xs text-muted-foreground/70 mt-1">
-                        MP3, M4A, or WAV (large files supported)
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <Button
-                  data-testid="button-create-project"
-                  className="w-full"
-                  disabled={!newProjectName.trim() || !textFile || !audioFile}
-                  onClick={handleCreateProject}
-                >
-                  {textFile && audioFile ? (
-                    <Check className="h-4 w-4 mr-2" />
-                  ) : (
-                    <Upload className="h-4 w-4 mr-2" />
-                  )}
-                  Create Project
-                </Button>
+          <div className="flex items-center gap-3">
+            {user && (
+              <div className="text-sm text-muted-foreground">
+                {user.firstName || user.email}
               </div>
-            </DialogContent>
-          </Dialog>
+            )}
+            <Dialog open={isCreateOpen} onOpenChange={(open) => {
+              setIsCreateOpen(open);
+              if (!open) resetForm();
+            }}>
+              <DialogTrigger asChild>
+                <Button data-testid="button-new-project" className="gap-2">
+                  <Plus className="h-4 w-4" />
+                  New Project
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle className="font-serif text-xl">
+                    Create New Project
+                  </DialogTitle>
+                  <DialogDescription>
+                    Upload your Greek text file and audio recording to start timestamping.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 pt-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="project-name">Project Name</Label>
+                    <Input
+                      id="project-name"
+                      data-testid="input-project-name"
+                      placeholder="e.g., Iliad Book 2"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Text File</Label>
+                    <input
+                      ref={textInputRef}
+                      type="file"
+                      accept=".txt,text/plain"
+                      className="hidden"
+                      onChange={handleTextInputChange}
+                    />
+                    {textFile ? (
+                      <div
+                        data-testid="dropzone-text-filled"
+                        className="border-2 border-primary/50 bg-primary/5 rounded-lg p-4 flex items-center gap-3"
+                      >
+                        <div className="h-10 w-10 rounded-lg bg-primary/20 flex items-center justify-center">
+                          <FileText className="h-5 w-5 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {textFile.name}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatFileSize(textFile.size)}
+                          </p>
+                        </div>
+                        <Button
+                          data-testid="button-remove-text"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                          onClick={() => setTextFile(null)}
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="dropzone-text"
+                        onDragOver={(e) => { e.preventDefault(); setTextDragOver(true); }}
+                        onDragLeave={() => setTextDragOver(false)}
+                        onDrop={handleTextDrop}
+                        onClick={() => textInputRef.current?.click()}
+                        className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer ${
+                          textDragOver
+                            ? "border-primary bg-primary/10"
+                            : "border-border hover:border-primary/50 hover:bg-primary/5"
+                        }`}
+                      >
+                        <FileText className={`h-8 w-8 mx-auto mb-2 ${textDragOver ? "text-primary" : "text-muted-foreground"}`} />
+                        <p className="text-sm text-muted-foreground">
+                          {textDragOver ? "Drop to upload" : "Drop text file here or click to browse"}
+                        </p>
+                        <p className="text-xs text-muted-foreground/70 mt-1">
+                          Plain text with ## section markers
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Audio File</Label>
+                    <input
+                      ref={audioInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.m4a,.wav"
+                      className="hidden"
+                      onChange={handleAudioInputChange}
+                    />
+                    {audioFile ? (
+                      <div
+                        data-testid="dropzone-audio-filled"
+                        className="border-2 border-primary/50 bg-primary/5 rounded-lg p-4 flex items-center gap-3"
+                      >
+                        <div className="h-10 w-10 rounded-lg bg-primary/20 flex items-center justify-center">
+                          <Music className="h-5 w-5 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {audioFile.name}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatFileSize(audioFile.size)}
+                          </p>
+                        </div>
+                        <Button
+                          data-testid="button-remove-audio"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                          onClick={() => setAudioFile(null)}
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="dropzone-audio"
+                        onDragOver={(e) => { e.preventDefault(); setAudioDragOver(true); }}
+                        onDragLeave={() => setAudioDragOver(false)}
+                        onDrop={handleAudioDrop}
+                        onClick={() => audioInputRef.current?.click()}
+                        className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer ${
+                          audioDragOver
+                            ? "border-primary bg-primary/10"
+                            : "border-border hover:border-primary/50 hover:bg-primary/5"
+                        }`}
+                      >
+                        <Music className={`h-8 w-8 mx-auto mb-2 ${audioDragOver ? "text-primary" : "text-muted-foreground"}`} />
+                        <p className="text-sm text-muted-foreground">
+                          {audioDragOver ? "Drop to upload" : "Drop audio file here or click to browse"}
+                        </p>
+                        <p className="text-xs text-muted-foreground/70 mt-1">
+                          MP3, M4A, or WAV (large files supported)
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    data-testid="button-create-project"
+                    className="w-full"
+                    disabled={!newProjectName.trim() || !textFile || !audioFile || createProjectMutation.isPending}
+                    onClick={handleCreateProject}
+                  >
+                    {createProjectMutation.isPending ? (
+                      <>
+                        <div className="h-4 w-4 border-2 border-current border-t-transparent rounded-full animate-spin mr-2" />
+                        Creating...
+                      </>
+                    ) : textFile && audioFile ? (
+                      <>
+                        <Check className="h-4 w-4 mr-2" />
+                        Create Project
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-4 w-4 mr-2" />
+                        Create Project
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+            <Button
+              variant="ghost"
+              size="icon"
+              asChild
+              data-testid="button-logout"
+            >
+              <a href="/api/logout" title="Sign Out">
+                <LogOut className="h-4 w-4" />
+              </a>
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -339,4 +562,25 @@ export default function Home() {
       </main>
     </div>
   );
+}
+
+export default function Home() {
+  const { user, isLoading, isAuthenticated } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background grain flex items-center justify-center">
+        <div className="text-center">
+          <div className="h-8 w-8 border-4 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <LandingPage />;
+  }
+
+  return <ProjectsPage />;
 }

@@ -1,12 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { useParams } from "wouter";
-import {
-  mockProject,
-  mockSections,
-  mockLines,
-  Line,
-  Section,
-} from "@/lib/mockData";
+import { useParams, useLocation } from "wouter";
+import { useAuth } from "@/hooks/use-auth";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { SectionList } from "@/components/SectionList";
 import { LineEditor } from "@/components/LineEditor";
@@ -16,17 +11,51 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import { toast } from "sonner";
+import { isUnauthorizedError } from "@/lib/auth-utils";
+
+interface Project {
+  id: string;
+  userId: string;
+  title: string;
+  audioFilename: string;
+  audioDurationMs: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface Section {
+  id: string;
+  projectId: string;
+  title: string;
+  startMs: number | null;
+  endMs: number | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface Line {
+  id: string;
+  projectId: string;
+  sectionId: string;
+  text: string;
+  startMs: number | null;
+  endMs: number | null;
+  position: number;
+  needsReview: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export default function Editor() {
   const params = useParams<{ projectId: string }>();
-  const [sections, setSections] = useState<Section[]>(mockSections);
-  const [lines, setLines] = useState<Line[]>(mockLines);
-  const [activeSectionId, setActiveSectionId] = useState<string | null>(
-    mockSections[0]?.id || null
-  );
-  const [activeLineId, setActiveLineId] = useState<string | null>(
-    mockLines[0]?.id || null
-  );
+  const [, navigate] = useLocation();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const queryClient = useQueryClient();
+
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const [showNeedsReviewOnly, setShowNeedsReviewOnly] = useState(false);
 
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
@@ -36,15 +65,183 @@ export default function Editor() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      toast.error("Please log in to continue");
+      setTimeout(() => {
+        window.location.href = "/api/login";
+      }, 500);
+    }
+  }, [isAuthenticated, authLoading]);
+
+  const { data: project, isLoading: projectLoading, error: projectError } = useQuery<Project>({
+    queryKey: ["project", params.projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${params.projectId}`, {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        if (res.status === 404) {
+          throw new Error("Project not found");
+        }
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    enabled: !!params.projectId && isAuthenticated,
+  });
+
+  const { data: sections = [], isLoading: sectionsLoading } = useQuery<Section[]>({
+    queryKey: ["sections", params.projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${params.projectId}/sections`, {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    enabled: !!params.projectId && isAuthenticated,
+  });
+
+  const { data: lines = [], isLoading: linesLoading } = useQuery<Line[]>({
+    queryKey: ["lines", params.projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${params.projectId}/lines`, {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    enabled: !!params.projectId && isAuthenticated,
+  });
+
+  useEffect(() => {
+    if (sections.length > 0 && !activeSectionId) {
+      setActiveSectionId(sections[0].id);
+    }
+  }, [sections, activeSectionId]);
+
+  useEffect(() => {
+    if (lines.length > 0 && !activeLineId) {
+      setActiveLineId(lines[0].id);
+    }
+  }, [lines, activeLineId]);
+
+  useEffect(() => {
+    if (projectError && isUnauthorizedError(projectError)) {
+      toast.error("Session expired. Redirecting to login...");
+      setTimeout(() => {
+        window.location.href = "/api/login";
+      }, 500);
+    } else if (projectError) {
+      toast.error("Failed to load project");
+      setTimeout(() => navigate("/"), 1000);
+    }
+  }, [projectError, navigate]);
+
+  const updateLineMutation = useMutation({
+    mutationFn: async (data: { id: string; updates: Partial<Line> }) => {
+      const res = await fetch(`/api/lines/${data.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(data.updates),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      setHasUnsavedChanges(false);
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast.error("Failed to update line");
+    },
+  });
+
+  const deleteLineMutation = useMutation({
+    mutationFn: async (lineId: string) => {
+      const res = await fetch(`/api/lines/${lineId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: (_, lineId) => {
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      if (activeLineId === lineId) {
+        const currentIndex = lines.findIndex((l) => l.id === lineId);
+        const nextLine = lines[currentIndex + 1] || lines[currentIndex - 1];
+        setActiveLineId(nextLine?.id || null);
+      }
+      toast.success("Line deleted");
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast.error("Failed to delete line");
+    },
+  });
+
+  const updateSectionMutation = useMutation({
+    mutationFn: async (data: { id: string; updates: Partial<Section> }) => {
+      const res = await fetch(`/api/sections/${data.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(data.updates),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["sections", params.projectId] });
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast.error("Failed to update section");
+    },
+  });
+
+  useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
 
-    if (isPlaying) {
+    if (isPlaying && project) {
       interval = setInterval(() => {
         setCurrentTimeMs((prev) => {
           const newTime = prev + 100 * playbackSpeed;
-          if (newTime >= mockProject.audioDurationMs) {
+          const maxTime = project.audioDurationMs || 300000;
+          if (newTime >= maxTime) {
             setIsPlaying(false);
-            return mockProject.audioDurationMs;
+            return maxTime;
           }
           return newTime;
         });
@@ -54,113 +251,109 @@ export default function Editor() {
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isPlaying, playbackSpeed]);
+  }, [isPlaying, playbackSpeed, project]);
 
-  const handleSectionClick = useCallback((sectionId: string) => {
-    setActiveSectionId(sectionId);
-    const section = sections.find((s) => s.id === sectionId);
-    if (section && section.startMs !== null) {
-      setCurrentTimeMs(section.startMs);
-    }
-    const firstLineId = section?.lineIds[0];
-    if (firstLineId) {
-      setActiveLineId(firstLineId);
-    }
-  }, [sections]);
+  const handleSectionClick = useCallback(
+    (sectionId: string) => {
+      setActiveSectionId(sectionId);
+      const section = sections.find((s) => s.id === sectionId);
+      if (section && section.startMs !== null) {
+        setCurrentTimeMs(section.startMs);
+      }
+      const firstLineInSection = lines.find((l) => l.sectionId === sectionId);
+      if (firstLineInSection) {
+        setActiveLineId(firstLineInSection.id);
+      }
+    },
+    [sections, lines]
+  );
 
-  const handleLineSelect = useCallback((lineId: string) => {
-    setActiveLineId(lineId);
-    const line = lines.find((l) => l.id === lineId);
-    if (line && line.startMs !== null) {
-      setCurrentTimeMs(line.startMs);
-    }
-  }, [lines]);
+  const handleLineSelect = useCallback(
+    (lineId: string) => {
+      setActiveLineId(lineId);
+      const line = lines.find((l) => l.id === lineId);
+      if (line && line.startMs !== null) {
+        setCurrentTimeMs(line.startMs);
+      }
+    },
+    [lines]
+  );
 
-  const handleLinePlay = useCallback((lineId: string) => {
-    const line = lines.find((l) => l.id === lineId);
-    if (line && line.startMs !== null) {
-      setCurrentTimeMs(line.startMs);
-      setIsPlaying(true);
-    }
-  }, [lines]);
+  const handleLinePlay = useCallback(
+    (lineId: string) => {
+      const line = lines.find((l) => l.id === lineId);
+      if (line && line.startMs !== null) {
+        setCurrentTimeMs(line.startMs);
+        setIsPlaying(true);
+      }
+    },
+    [lines]
+  );
 
-  const handleLineTextChange = useCallback((lineId: string, newText: string) => {
-    setLines((prev) =>
-      prev.map((l) => (l.id === lineId ? { ...l, text: newText } : l))
-    );
-    setHasUnsavedChanges(true);
-  }, []);
+  const handleLineTextChange = useCallback(
+    (lineId: string, newText: string) => {
+      updateLineMutation.mutate({ id: lineId, updates: { text: newText } });
+    },
+    [updateLineMutation]
+  );
 
   const handleLineTimestampChange = useCallback(
     (lineId: string, field: "startMs" | "endMs", value: number | null) => {
-      setLines((prev) =>
-        prev.map((l) => (l.id === lineId ? { ...l, [field]: value } : l))
-      );
-      setHasUnsavedChanges(true);
+      updateLineMutation.mutate({ id: lineId, updates: { [field]: value } });
     },
-    []
+    [updateLineMutation]
   );
 
-  const handleLineDelete = useCallback((lineId: string) => {
-    setLines((prev) => {
-      const filtered = prev.filter((l) => l.id !== lineId);
-      return filtered.map((l, i) => ({ ...l, position: i + 1 }));
-    });
-    if (activeLineId === lineId) {
-      const currentIndex = lines.findIndex((l) => l.id === lineId);
-      const nextLine = lines[currentIndex + 1] || lines[currentIndex - 1];
-      setActiveLineId(nextLine?.id || null);
-    }
-    setHasUnsavedChanges(true);
-  }, [activeLineId, lines]);
+  const handleLineDelete = useCallback(
+    (lineId: string) => {
+      deleteLineMutation.mutate(lineId);
+    },
+    [deleteLineMutation]
+  );
 
   const handleSectionTimestampChange = useCallback(
     (sectionId: string, field: "startMs" | "endMs", value: number | null) => {
-      setSections((prev) =>
-        prev.map((s) => (s.id === sectionId ? { ...s, [field]: value } : s))
-      );
-      setHasUnsavedChanges(true);
+      updateSectionMutation.mutate({ id: sectionId, updates: { [field]: value } });
     },
-    []
+    [updateSectionMutation]
   );
 
   const handleMarkStart = useCallback(() => {
     if (!activeLineId) return;
-    setLines((prev) =>
-      prev.map((l) =>
-        l.id === activeLineId ? { ...l, startMs: currentTimeMs } : l
-      )
-    );
-    setHasUnsavedChanges(true);
-  }, [activeLineId, currentTimeMs]);
+    updateLineMutation.mutate({
+      id: activeLineId,
+      updates: { startMs: currentTimeMs },
+    });
+  }, [activeLineId, currentTimeMs, updateLineMutation]);
 
   const handleMarkEnd = useCallback(() => {
     if (!activeLineId) return;
     const currentIndex = lines.findIndex((l) => l.id === activeLineId);
 
-    setLines((prev) => {
-      const updated = prev.map((l, i) => {
-        if (l.id === activeLineId) {
-          return { ...l, endMs: currentTimeMs };
-        }
-        if (i === currentIndex + 1 && l.startMs === null) {
-          return { ...l, startMs: currentTimeMs };
-        }
-        return l;
-      });
-      return updated;
+    updateLineMutation.mutate({
+      id: activeLineId,
+      updates: { endMs: currentTimeMs },
     });
 
     if (currentIndex < lines.length - 1) {
-      setActiveLineId(lines[currentIndex + 1].id);
+      const nextLine = lines[currentIndex + 1];
+      if (nextLine.startMs === null) {
+        updateLineMutation.mutate({
+          id: nextLine.id,
+          updates: { startMs: currentTimeMs },
+        });
+      }
+      setActiveLineId(nextLine.id);
     }
+  }, [activeLineId, currentTimeMs, lines, updateLineMutation]);
 
-    setHasUnsavedChanges(true);
-  }, [activeLineId, currentTimeMs, lines]);
-
-  const handleSeek = useCallback((ms: number) => {
-    setCurrentTimeMs(Math.max(0, Math.min(ms, mockProject.audioDurationMs)));
-  }, []);
+  const handleSeek = useCallback(
+    (ms: number) => {
+      const maxTime = project?.audioDurationMs || 300000;
+      setCurrentTimeMs(Math.max(0, Math.min(ms, maxTime)));
+    },
+    [project]
+  );
 
   const handleRewind = useCallback(() => {
     setCurrentTimeMs((prev) => Math.max(0, prev - 2000));
@@ -225,16 +418,45 @@ export default function Editor() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeLineId, lines, handleRewind, handleMarkStart, handleMarkEnd, handleLineSelect]);
+  }, [
+    activeLineId,
+    lines,
+    handleRewind,
+    handleMarkStart,
+    handleMarkEnd,
+    handleLineSelect,
+  ]);
 
   const handleExport = useCallback(() => {
     console.log("Exporting YAML manifest...");
+    toast.info("YAML export coming soon!");
   }, []);
+
+  if (authLoading || projectLoading || sectionsLoading || linesLoading) {
+    return (
+      <div className="h-screen bg-background grain flex items-center justify-center">
+        <div className="text-center">
+          <div className="h-8 w-8 border-4 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading project...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!project) {
+    return (
+      <div className="h-screen bg-background grain flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-muted-foreground">Project not found</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen flex flex-col bg-background grain">
       <ProjectHeader
-        project={mockProject}
+        project={project}
         hasUnsavedChanges={hasUnsavedChanges}
         showNeedsReviewOnly={showNeedsReviewOnly}
         onToggleFilter={() => setShowNeedsReviewOnly((prev) => !prev)}
@@ -278,7 +500,7 @@ export default function Editor() {
             <div className="h-full p-4 bg-background overflow-auto scrollbar-thin">
               <AudioControls
                 currentTimeMs={currentTimeMs}
-                durationMs={mockProject.audioDurationMs}
+                durationMs={project.audioDurationMs || 300000}
                 isPlaying={isPlaying}
                 playbackSpeed={playbackSpeed}
                 isLooping={isLooping}
@@ -301,7 +523,9 @@ export default function Editor() {
                       {lines.find((l) => l.id === activeLineId)?.text}
                     </p>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>Line {lines.find((l) => l.id === activeLineId)?.position}</span>
+                      <span>
+                        Line {lines.find((l) => l.id === activeLineId)?.position}
+                      </span>
                       <span>•</span>
                       <span>
                         Section:{" "}
