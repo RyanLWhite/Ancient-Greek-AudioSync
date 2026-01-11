@@ -67,6 +67,14 @@ export default function Editor() {
   const [audioDuration, setAudioDuration] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  // Sync loop state to audio element
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.loop = isLooping;
+    }
+  }, [isLooping]);
+
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
       toast.error("Please log in to continue");

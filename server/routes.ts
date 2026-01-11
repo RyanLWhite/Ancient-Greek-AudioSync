@@ -320,12 +320,16 @@ export async function registerRoutes(
       const lines = await storage.getLinesByProject(req.params.projectId);
 
       // Build YAML structure
-      const formatTimestamp = (ms: number | null) => {
+      const formatTimestamp = (ms: number | null): string | null => {
         if (ms === null) return null;
         const totalSeconds = ms / 1000;
         const minutes = Math.floor(totalSeconds / 60);
         const seconds = (totalSeconds % 60).toFixed(2);
-        return `${minutes}:${seconds.padStart(5, "0")}`;
+        return `"${minutes}:${seconds.padStart(5, "0")}"`;
+      };
+
+      const escapeYamlString = (str: string): string => {
+        return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
       };
 
       let yaml = `# Logion Audio-Text Manifest\n`;
@@ -333,30 +337,28 @@ export async function registerRoutes(
       yaml += `# Audio: ${project.audioFilename}\n`;
       yaml += `# Generated: ${new Date().toISOString()}\n\n`;
       yaml += `project:\n`;
-      yaml += `  title: "${project.title}"\n`;
-      yaml += `  audio_file: "${project.audioFilename}"\n`;
+      yaml += `  title: ${escapeYamlString(project.title)}\n`;
+      yaml += `  audio_file: ${escapeYamlString(project.audioFilename)}\n`;
       if (project.audioStorageKey) {
-        yaml += `  audio_storage_key: "${project.audioStorageKey}"\n`;
+        yaml += `  audio_storage_key: ${escapeYamlString(project.audioStorageKey)}\n`;
       }
       yaml += `\nsections:\n`;
 
       for (const section of sections) {
         const sectionLines = lines.filter((l) => l.sectionId === section.id);
-        yaml += `  - title: "${section.title.replace(/^##\s*/, "")}"\n`;
-        if (section.startMs !== null || section.endMs !== null) {
-          yaml += `    start: ${formatTimestamp(section.startMs) || "null"}\n`;
-          yaml += `    end: ${formatTimestamp(section.endMs) || "null"}\n`;
-        }
+        yaml += `  - title: ${escapeYamlString(section.title.replace(/^##\s*/, ""))}\n`;
+        const startTs = formatTimestamp(section.startMs);
+        const endTs = formatTimestamp(section.endMs);
+        yaml += `    start: ${startTs || "null"}\n`;
+        yaml += `    end: ${endTs || "null"}\n`;
         yaml += `    lines:\n`;
         
         for (const line of sectionLines) {
-          yaml += `      - text: "${line.text.replace(/"/g, '\\"')}"\n`;
+          yaml += `      - text: ${escapeYamlString(line.text)}\n`;
           yaml += `        start: ${formatTimestamp(line.startMs) || "null"}\n`;
           yaml += `        end: ${formatTimestamp(line.endMs) || "null"}\n`;
           yaml += `        position: ${line.position}\n`;
-          if (line.needsReview) {
-            yaml += `        needs_review: true\n`;
-          }
+          yaml += `        needs_review: ${line.needsReview}\n`;
         }
       }
 
