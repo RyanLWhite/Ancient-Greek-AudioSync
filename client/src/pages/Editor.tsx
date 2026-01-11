@@ -101,6 +101,19 @@ export default function Editor() {
     []
   );
 
+  const handleLineDelete = useCallback((lineId: string) => {
+    setLines((prev) => {
+      const filtered = prev.filter((l) => l.id !== lineId);
+      return filtered.map((l, i) => ({ ...l, position: i + 1 }));
+    });
+    if (activeLineId === lineId) {
+      const currentIndex = lines.findIndex((l) => l.id === lineId);
+      const nextLine = lines[currentIndex + 1] || lines[currentIndex - 1];
+      setActiveLineId(nextLine?.id || null);
+    }
+    setHasUnsavedChanges(true);
+  }, [activeLineId, lines]);
+
   const handleSectionTimestampChange = useCallback(
     (sectionId: string, field: "startMs" | "endMs", value: number | null) => {
       setSections((prev) =>
@@ -255,6 +268,7 @@ export default function Editor() {
               onLinePlay={handleLinePlay}
               onLineTextChange={handleLineTextChange}
               onLineTimestampChange={handleLineTimestampChange}
+              onLineDelete={handleLineDelete}
             />
           </ResizablePanel>
 

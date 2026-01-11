@@ -13,6 +13,7 @@ import {
   X,
   SplitSquareVertical,
   Plus,
+  Trash2,
 } from "lucide-react";
 
 interface LineEditorProps {
@@ -24,6 +25,7 @@ interface LineEditorProps {
   onLinePlay: (lineId: string) => void;
   onLineTextChange: (lineId: string, newText: string) => void;
   onLineTimestampChange: (lineId: string, field: "startMs" | "endMs", value: number | null) => void;
+  onLineDelete: (lineId: string) => void;
 }
 
 export function LineEditor({
@@ -35,6 +37,7 @@ export function LineEditor({
   onLinePlay,
   onLineTextChange,
   onLineTimestampChange,
+  onLineDelete,
 }: LineEditorProps) {
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -226,6 +229,24 @@ export function LineEditor({
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent>Split line</TooltipContent>
+                      </Tooltip>
+
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            data-testid={`button-delete-line-${line.id}`}
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 hover:text-destructive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onLineDelete(line.id);
+                            }}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Delete line</TooltipContent>
                       </Tooltip>
                     </div>
                   )}
