@@ -43,6 +43,7 @@ interface ProjectHeaderProps {
   isUploadingAudio?: boolean;
   onToggleFilter: () => void;
   onExport: () => void;
+  onExportText: () => void;
   onAudioUpload?: (file: File) => void;
 }
 
@@ -53,6 +54,7 @@ export function ProjectHeader({
   isUploadingAudio,
   onToggleFilter,
   onExport,
+  onExportText,
   onAudioUpload,
 }: ProjectHeaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -159,7 +161,7 @@ export function ProjectHeader({
               <FileText className="h-4 w-4 mr-2" />
               Export YAML Manifest
             </DropdownMenuItem>
-            <DropdownMenuItem data-testid="menu-export-text">
+            <DropdownMenuItem data-testid="menu-export-text" onClick={onExportText}>
               <FileText className="h-4 w-4 mr-2" />
               Export Labeled Text
             </DropdownMenuItem>

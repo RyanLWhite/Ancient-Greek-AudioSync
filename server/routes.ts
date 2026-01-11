@@ -368,6 +368,49 @@ export async function registerRoutes(
 
   // ===== EXPORT =====
 
+  // Export project as labeled text file
+  app.get("/api/projects/:projectId/export/text", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // Verify project ownership
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const sections = await storage.getSectionsByProject(req.params.projectId);
+      const lines = await storage.getLinesByProject(req.params.projectId);
+
+      // Ensure sections and lines are sorted by position
+      const sortedSections = [...sections].sort((a, b) => a.position - b.position);
+      const sortedLines = [...lines].sort((a, b) => a.position - b.position);
+
+      // Build labeled text content
+      let text = `# ${project.title}\n`;
+      text += `# Generated: ${new Date().toISOString()}\n\n`;
+
+      for (const section of sortedSections) {
+        // Add section header
+        text += `${section.title}\n\n`;
+        
+        // Add lines in this section (already sorted by position)
+        const sectionLines = sortedLines.filter((l) => l.sectionId === section.id);
+        for (const line of sectionLines) {
+          text += `[line: ${line.id}] ${line.text}\n`;
+        }
+        text += `\n`;
+      }
+
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${project.title.replace(/[^a-z0-9]/gi, "_")}_labeled.txt"`);
+      res.send(text);
+    } catch (error) {
+      console.error("Error exporting labeled text:", error);
+      res.status(500).json({ message: "Failed to export labeled text" });
+    }
+  });
+
   // Export project as YAML manifest
   app.get("/api/projects/:projectId/export/yaml", isAuthenticated, async (req: any, res) => {
     try {

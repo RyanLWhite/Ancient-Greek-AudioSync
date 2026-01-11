@@ -591,6 +591,14 @@ export default function Editor() {
     toast.success("YAML manifest exported!");
   }, [params.projectId]);
 
+  const handleExportText = useCallback(() => {
+    if (!params.projectId) return;
+    
+    // Trigger download by opening the export URL
+    window.open(`/api/projects/${params.projectId}/export/text`, "_blank");
+    toast.success("Labeled text exported!");
+  }, [params.projectId]);
+
   const handleAudioUpload = useCallback(async (file: File) => {
     if (!params.projectId) return;
     
@@ -716,6 +724,7 @@ export default function Editor() {
         isUploadingAudio={isUploadingAudio}
         onToggleFilter={() => setShowNeedsReviewOnly((prev) => !prev)}
         onExport={handleExport}
+        onExportText={handleExportText}
         onAudioUpload={handleAudioUpload}
       />
 
