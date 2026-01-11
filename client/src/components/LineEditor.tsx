@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Line, Section } from "@/lib/mockData";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -15,6 +14,21 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+
+interface Line {
+  id: string;
+  sectionId: string;
+  text: string;
+  startMs: number | null;
+  endMs: number | null;
+  position: number;
+  needsReview: boolean;
+}
+
+interface Section {
+  id: string;
+  title: string;
+}
 
 interface LineEditorProps {
   lines: Line[];

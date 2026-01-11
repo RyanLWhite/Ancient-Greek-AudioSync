@@ -468,6 +468,7 @@ export default function Editor() {
           <ResizablePanel defaultSize={20} minSize={15} maxSize={30}>
             <SectionList
               sections={sections}
+              lines={lines}
               activeSectionId={activeSectionId}
               onSectionClick={handleSectionClick}
               onSectionTimestampChange={handleSectionTimestampChange}

@@ -1,13 +1,21 @@
-import { Section } from "@/lib/mockData";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronRight, Clock } from "lucide-react";
 import { TimestampInput } from "./TimestampInput";
+
+interface Section {
+  id: string;
+  title: string;
+  startMs: number | null;
+  endMs: number | null;
+  position: number;
+}
 
 interface SectionListProps {
   sections: Section[];
   activeSectionId: string | null;
   onSectionClick: (sectionId: string) => void;
   onSectionTimestampChange: (sectionId: string, field: "startMs" | "endMs", value: number | null) => void;
+  lines?: Array<{ sectionId: string }>;
 }
 
 export function SectionList({
@@ -15,6 +23,7 @@ export function SectionList({
   activeSectionId,
   onSectionClick,
   onSectionTimestampChange,
+  lines = [],
 }: SectionListProps) {
   return (
     <div className="bg-sidebar border-r border-sidebar-border h-full flex flex-col">
@@ -63,7 +72,7 @@ export function SectionList({
                         {displayTitle}
                       </p>
                       <span className="text-[10px] text-muted-foreground">
-                        {section.lineIds.length} lines
+                        {lines.filter(l => l.sectionId === section.id).length} lines
                       </span>
                     </div>
                     <ChevronRight

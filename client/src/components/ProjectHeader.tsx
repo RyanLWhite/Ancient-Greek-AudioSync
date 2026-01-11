@@ -1,4 +1,3 @@
-import { Project, formatDuration } from "@/lib/mockData";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -18,6 +17,21 @@ import {
   Filter,
 } from "lucide-react";
 import { Link } from "wouter";
+
+interface Project {
+  id: string;
+  title: string;
+  audioFilename: string;
+  audioDurationMs: number | null;
+}
+
+const formatDuration = (ms: number | null) => {
+  if (!ms) return "--:--";
+  const totalSeconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+};
 
 interface ProjectHeaderProps {
   project: Project;
