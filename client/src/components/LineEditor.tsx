@@ -2,6 +2,14 @@ import { useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { TimestampInput } from "./TimestampInput";
 import {
   Play,
@@ -40,6 +48,7 @@ interface LineEditorProps {
   onLineTimestampChange: (lineId: string, field: "startMs" | "endMs", value: number | null) => void;
   onLineDelete: (lineId: string) => void;
   onLineInsert: (afterLineId: string) => void;
+  onSectionAddLines: (sectionId: string, texts: string[]) => void;
 }
 
 export function LineEditor({
@@ -53,9 +62,12 @@ export function LineEditor({
   onLineTimestampChange,
   onLineDelete,
   onLineInsert,
+  onSectionAddLines,
 }: LineEditorProps) {
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [showAddLinesDialog, setShowAddLinesDialog] = useState(false);
+  const [addLinesText, setAddLinesText] = useState("");
 
   const startEditing = (line: Line) => {
     setEditingLineId(line.id);
@@ -72,6 +84,22 @@ export function LineEditor({
   const cancelEdit = () => {
     setEditingLineId(null);
     setEditText("");
+  };
+
+  const handleAddLinesSubmit = () => {
+    if (!activeSectionId) return;
+    
+    const texts = addLinesText.split('\n').filter((t) => t.trim().length > 0);
+    if (texts.length === 0) return;
+    
+    onSectionAddLines(activeSectionId, texts);
+    setShowAddLinesDialog(false);
+    setAddLinesText("");
+  };
+
+  const handleAddLinesCancel = () => {
+    setShowAddLinesDialog(false);
+    setAddLinesText("");
   };
 
   const filteredLines = activeSectionId
@@ -275,13 +303,50 @@ export function LineEditor({
 
           <button
             data-testid="button-add-line"
-            className="w-full p-3 rounded-lg border border-dashed border-border hover:border-primary/50 hover:bg-primary/5 transition-colors flex items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+            className="w-full p-3 rounded-lg border border-dashed border-border hover:border-primary/50 hover:bg-primary/5 transition-colors flex items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={!activeSectionId}
+            onClick={() => setShowAddLinesDialog(true)}
           >
             <Plus className="h-4 w-4" />
-            Add new line
+            Add new lines
           </button>
         </div>
       </ScrollArea>
+
+      <Dialog open={showAddLinesDialog} onOpenChange={setShowAddLinesDialog}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Add New Lines</DialogTitle>
+            <DialogDescription>
+              Paste or type text below. Each line will become a separate line entry.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-4">
+            <textarea
+              data-testid="input-add-lines-text"
+              value={addLinesText}
+              onChange={(e) => setAddLinesText(e.target.value)}
+              placeholder="Paste multiple lines of text here...&#10;Each line will become a separate entry."
+              className="w-full h-48 p-3 font-greek text-base leading-relaxed bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring resize-none"
+              autoFocus
+            />
+            <p className="text-xs text-muted-foreground mt-2">
+              {addLinesText.split('\n').filter((t) => t.trim().length > 0).length} lines will be added
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={handleAddLinesCancel}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={handleAddLinesSubmit}
+              disabled={addLinesText.split('\n').filter((t) => t.trim().length > 0).length === 0}
+            >
+              Add Lines
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

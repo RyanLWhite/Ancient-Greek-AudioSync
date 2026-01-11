@@ -287,6 +287,38 @@ export default function Editor() {
     },
   });
 
+  const addLinesToSectionMutation = useMutation({
+    mutationFn: async ({ sectionId, texts }: { sectionId: string; texts: string[] }) => {
+      const res = await fetch(`/api/sections/${sectionId}/lines`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ texts }),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: (newLines: Line[]) => {
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      if (newLines.length > 0) {
+        setActiveLineId(newLines[0].id);
+      }
+      toast.success(`${newLines.length} line${newLines.length === 1 ? '' : 's'} added`);
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast.error("Failed to add lines");
+    },
+  });
+
   const updateSectionMutation = useMutation({
     mutationFn: async (data: { id: string; updates: Partial<Section> }) => {
       const res = await fetch(`/api/sections/${data.id}`, {
@@ -400,6 +432,13 @@ export default function Editor() {
       insertLineMutation.mutate(afterLineId);
     },
     [insertLineMutation]
+  );
+
+  const handleSectionAddLines = useCallback(
+    (sectionId: string, texts: string[]) => {
+      addLinesToSectionMutation.mutate({ sectionId, texts });
+    },
+    [addLinesToSectionMutation]
   );
 
   const handleSectionTimestampChange = useCallback(
@@ -710,6 +749,7 @@ export default function Editor() {
               onLineTimestampChange={handleLineTimestampChange}
               onLineDelete={handleLineDelete}
               onLineInsert={handleLineInsert}
+              onSectionAddLines={handleSectionAddLines}
             />
           </ResizablePanel>
 

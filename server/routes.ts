@@ -203,6 +203,46 @@ export async function registerRoutes(
     }
   });
 
+  // Append lines to a section
+  app.post("/api/sections/:id/lines", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const schema = z.object({
+        texts: z.array(z.string()).min(1, "At least one line is required"),
+      });
+
+      const { texts } = schema.parse(req.body);
+      
+      // Filter out empty lines
+      const nonEmptyTexts = texts.filter((t) => t.trim().length > 0);
+      if (nonEmptyTexts.length === 0) {
+        return res.status(400).json({ message: "No non-empty lines provided" });
+      }
+
+      // Verify section exists and user owns the project
+      const section = await storage.getSection(req.params.id);
+      if (!section) {
+        return res.status(404).json({ message: "Section not found" });
+      }
+
+      const project = await storage.getProject(section.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const newLines = await storage.appendLinesToSection(req.params.id, nonEmptyTexts);
+      
+      res.json(newLines);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error appending lines to section:", error);
+      res.status(500).json({ message: "Failed to append lines" });
+    }
+  });
+
   // Update section
   app.patch("/api/sections/:id", isAuthenticated, async (req: any, res) => {
     try {
