@@ -67,6 +67,7 @@ export default function Editor() {
   const [audioDuration, setAudioDuration] = useState(0);
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
 
   // Sync loop state to audio element
   useEffect(() => {
@@ -85,6 +86,12 @@ export default function Editor() {
     }
 
     if (isPlaying) {
+      // Apply any pending seek before playing
+      if (pendingSeekRef.current !== null) {
+        audio.currentTime = pendingSeekRef.current / 1000;
+        pendingSeekRef.current = null;
+      }
+      
       // Check if audio is ready to play
       if (audio.readyState >= 2) {
         audio.play().catch((err) => {
@@ -94,7 +101,12 @@ export default function Editor() {
         });
       } else {
         // Wait for enough data to play
+        const seekTime = pendingSeekRef.current;
         const handleCanPlay = () => {
+          // Apply seek time again when audio is ready
+          if (seekTime !== null) {
+            audio.currentTime = seekTime / 1000;
+          }
           audio.play().catch((err) => {
             console.error("Error playing audio after canplay:", err);
             toast.error("Could not play audio");
@@ -353,6 +365,7 @@ export default function Editor() {
       if (line && line.startMs !== null) {
         const audio = audioRef.current;
         setCurrentTimeMs(line.startMs);
+        pendingSeekRef.current = line.startMs;
         if (audio) {
           audio.currentTime = line.startMs / 1000;
         }
