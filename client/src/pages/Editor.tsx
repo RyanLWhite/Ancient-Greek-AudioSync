@@ -300,33 +300,6 @@ export default function Editor() {
     }
   }, [playbackSpeed]);
 
-  // Update current time from audio element
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-
-    const handleTimeUpdate = () => {
-      setCurrentTimeMs(Math.floor(audio.currentTime * 1000));
-    };
-
-    const handleLoadedMetadata = () => {
-      setAudioDuration(Math.floor(audio.duration * 1000));
-    };
-
-    const handleEnded = () => {
-      setIsPlaying(false);
-    };
-
-    audio.addEventListener("timeupdate", handleTimeUpdate);
-    audio.addEventListener("loadedmetadata", handleLoadedMetadata);
-    audio.addEventListener("ended", handleEnded);
-
-    return () => {
-      audio.removeEventListener("timeupdate", handleTimeUpdate);
-      audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
-      audio.removeEventListener("ended", handleEnded);
-    };
-  }, [project]);
 
   const handleSectionClick = useCallback(
     (sectionId: string) => {
@@ -643,6 +616,15 @@ export default function Editor() {
           }}
           onCanPlay={() => console.log("Audio can play")}
           onPlay={() => console.log("Audio started playing")}
+          onTimeUpdate={(e) => {
+            const audio = e.currentTarget;
+            setCurrentTimeMs(Math.floor(audio.currentTime * 1000));
+          }}
+          onLoadedMetadata={(e) => {
+            const audio = e.currentTarget;
+            setAudioDuration(Math.floor(audio.duration * 1000));
+          }}
+          onEnded={() => setIsPlaying(false)}
         />
       )}
       <ProjectHeader
