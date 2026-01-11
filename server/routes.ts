@@ -1,16 +1,306 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { isAuthenticated } from "./replit_integrations/auth";
+import { insertProjectSchema, insertSectionSchema, insertLineSchema } from "@shared/schema";
+import { z } from "zod";
+import { fromZodError } from "zod-validation-error";
+
+// Helper to parse text file and extract sections/lines
+function parseTextFile(content: string): { sections: Array<{ title: string; lines: string[] }> } {
+  const rawLines = content.split('\n');
+  const sections: Array<{ title: string; lines: string[] }> = [];
+  let currentSection: { title: string; lines: string[] } | null = null;
+
+  for (const line of rawLines) {
+    const trimmedLine = line.trim();
+    
+    // Check if line is a section marker (starts with ##)
+    if (trimmedLine.startsWith('##')) {
+      // Save previous section if exists
+      if (currentSection && currentSection.lines.length > 0) {
+        sections.push(currentSection);
+      }
+      // Start new section
+      currentSection = {
+        title: trimmedLine,
+        lines: []
+      };
+    } else if (trimmedLine.length > 0 && currentSection) {
+      // Add non-empty line to current section
+      currentSection.lines.push(trimmedLine);
+    } else if (trimmedLine.length > 0 && !currentSection) {
+      // If we have text before any section marker, create a default section
+      currentSection = {
+        title: '## Text',
+        lines: [trimmedLine]
+      };
+    }
+  }
+
+  // Add the last section
+  if (currentSection && currentSection.lines.length > 0) {
+    sections.push(currentSection);
+  }
+
+  return { sections };
+}
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  
+  // ===== PROJECTS =====
+  
+  // Create project with text parsing
+  app.post("/api/projects", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const createSchema = z.object({
+        title: z.string().min(1),
+        audioFilename: z.string().min(1),
+        textContent: z.string().min(1),
+      });
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+      const { title, audioFilename, textContent } = createSchema.parse(req.body);
+
+      // Parse text file
+      const parsed = parseTextFile(textContent);
+
+      // Create project
+      const project = await storage.createProject(userId, {
+        title,
+        audioFilename,
+        audioStorageKey: null,
+        audioDurationMs: null,
+      });
+
+      // Create sections and lines
+      let globalLinePosition = 1;
+      for (let i = 0; i < parsed.sections.length; i++) {
+        const sectionData = parsed.sections[i];
+        const section = await storage.createSection({
+          projectId: project.id,
+          title: sectionData.title,
+          startMs: null,
+          endMs: null,
+          position: i + 1,
+        });
+
+        // Create lines for this section
+        for (const lineText of sectionData.lines) {
+          await storage.createLine({
+            projectId: project.id,
+            sectionId: section.id,
+            text: lineText,
+            startMs: null,
+            endMs: null,
+            position: globalLinePosition++,
+            needsReview: false,
+          });
+        }
+      }
+
+      res.json({ project, sectionsCreated: parsed.sections.length });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error creating project:", error);
+      res.status(500).json({ message: "Failed to create project" });
+    }
+  });
+
+  // List user's projects
+  app.get("/api/projects", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const projects = await storage.listProjects(userId);
+      res.json(projects);
+    } catch (error) {
+      console.error("Error listing projects:", error);
+      res.status(500).json({ message: "Failed to list projects" });
+    }
+  });
+
+  // Get single project
+  app.get("/api/projects/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const project = await storage.getProject(req.params.id, userId);
+      
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      res.json(project);
+    } catch (error) {
+      console.error("Error fetching project:", error);
+      res.status(500).json({ message: "Failed to fetch project" });
+    }
+  });
+
+  // Update project
+  app.patch("/api/projects/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const updates = insertProjectSchema.partial().parse(req.body);
+      
+      const updated = await storage.updateProject(req.params.id, userId, updates);
+      
+      if (!updated) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error updating project:", error);
+      res.status(500).json({ message: "Failed to update project" });
+    }
+  });
+
+  // Delete project
+  app.delete("/api/projects/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const deleted = await storage.deleteProject(req.params.id, userId);
+      
+      if (!deleted) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting project:", error);
+      res.status(500).json({ message: "Failed to delete project" });
+    }
+  });
+
+  // ===== SECTIONS =====
+
+  // Get sections for a project
+  app.get("/api/projects/:projectId/sections", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // Verify project ownership
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const sections = await storage.getSectionsByProject(req.params.projectId);
+      res.json(sections);
+    } catch (error) {
+      console.error("Error fetching sections:", error);
+      res.status(500).json({ message: "Failed to fetch sections" });
+    }
+  });
+
+  // Update section
+  app.patch("/api/sections/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const updates = insertSectionSchema.partial().parse(req.body);
+      const updated = await storage.updateSection(req.params.id, updates);
+      
+      if (!updated) {
+        return res.status(404).json({ message: "Section not found" });
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error updating section:", error);
+      res.status(500).json({ message: "Failed to update section" });
+    }
+  });
+
+  // ===== LINES =====
+
+  // Get lines for a project
+  app.get("/api/projects/:projectId/lines", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // Verify project ownership
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const lines = await storage.getLinesByProject(req.params.projectId);
+      res.json(lines);
+    } catch (error) {
+      console.error("Error fetching lines:", error);
+      res.status(500).json({ message: "Failed to fetch lines" });
+    }
+  });
+
+  // Update line
+  app.patch("/api/lines/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const updates = insertLineSchema.partial().parse(req.body);
+      const updated = await storage.updateLine(req.params.id, updates);
+      
+      if (!updated) {
+        return res.status(404).json({ message: "Line not found" });
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error updating line:", error);
+      res.status(500).json({ message: "Failed to update line" });
+    }
+  });
+
+  // Delete line
+  app.delete("/api/lines/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const deleted = await storage.deleteLine(req.params.id);
+      
+      if (!deleted) {
+        return res.status(404).json({ message: "Line not found" });
+      }
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting line:", error);
+      res.status(500).json({ message: "Failed to delete line" });
+    }
+  });
+
+  // Bulk update line positions (for reordering after delete)
+  app.post("/api/lines/reorder", isAuthenticated, async (req: any, res) => {
+    try {
+      const schema = z.object({
+        updates: z.array(z.object({
+          id: z.string(),
+          position: z.number(),
+        })),
+      });
+
+      const { updates } = schema.parse(req.body);
+      await storage.bulkUpdateLinePositions(updates);
+      
+      res.json({ success: true });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error reordering lines:", error);
+      res.status(500).json({ message: "Failed to reorder lines" });
+    }
+  });
 
   return httpServer;
 }
