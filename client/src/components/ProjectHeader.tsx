@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -15,6 +16,7 @@ import {
   MoreHorizontal,
   Save,
   Filter,
+  Upload,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -22,6 +24,7 @@ interface Project {
   id: string;
   title: string;
   audioFilename: string;
+  audioStorageKey: string | null;
   audioDurationMs: number | null;
 }
 
@@ -37,17 +40,33 @@ interface ProjectHeaderProps {
   project: Project;
   hasUnsavedChanges: boolean;
   showNeedsReviewOnly: boolean;
+  isUploadingAudio?: boolean;
   onToggleFilter: () => void;
   onExport: () => void;
+  onAudioUpload?: (file: File) => void;
 }
 
 export function ProjectHeader({
   project,
   hasUnsavedChanges,
   showNeedsReviewOnly,
+  isUploadingAudio,
   onToggleFilter,
   onExport,
+  onAudioUpload,
 }: ProjectHeaderProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && onAudioUpload) {
+      onAudioUpload(file);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
   return (
     <header className="h-14 bg-card border-b border-border flex items-center justify-between px-4 sticky top-0 z-20">
       <div className="flex items-center gap-3">
@@ -73,9 +92,32 @@ export function ProjectHeader({
               <Music className="h-2.5 w-2.5" />
               {project.audioFilename}
             </span>
-            <span className="text-[10px] text-muted-foreground">
-              ({formatDuration(project.audioDurationMs)})
-            </span>
+            {project.audioStorageKey ? (
+              <span className="text-[10px] text-muted-foreground">
+                ({formatDuration(project.audioDurationMs)})
+              </span>
+            ) : (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+                <Button
+                  data-testid="button-upload-audio"
+                  variant="outline"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] gap-1"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploadingAudio}
+                >
+                  <Upload className="h-2.5 w-2.5" />
+                  {isUploadingAudio ? "Uploading..." : "Upload Audio"}
+                </Button>
+              </>
+            )}
             {hasUnsavedChanges && (
               <span className="text-[10px] text-primary font-medium flex items-center gap-1">
                 <Save className="h-2.5 w-2.5" />

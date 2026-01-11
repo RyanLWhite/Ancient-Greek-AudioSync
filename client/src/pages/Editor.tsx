@@ -65,6 +65,7 @@ export default function Editor() {
   const [isLooping, setIsLooping] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [audioDuration, setAudioDuration] = useState(0);
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Sync loop state to audio element
@@ -78,13 +79,32 @@ export default function Editor() {
   // Sync isPlaying state with audio element
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio) {
+      console.log("Audio ref not available");
+      return;
+    }
 
     if (isPlaying) {
-      audio.play().catch((err) => {
-        console.error("Error playing audio:", err);
-        setIsPlaying(false);
-      });
+      // Check if audio is ready to play
+      if (audio.readyState >= 2) {
+        audio.play().catch((err) => {
+          console.error("Error playing audio:", err);
+          toast.error("Could not play audio");
+          setIsPlaying(false);
+        });
+      } else {
+        // Wait for enough data to play
+        const handleCanPlay = () => {
+          audio.play().catch((err) => {
+            console.error("Error playing audio after canplay:", err);
+            toast.error("Could not play audio");
+            setIsPlaying(false);
+          });
+          audio.removeEventListener("canplay", handleCanPlay);
+        };
+        audio.addEventListener("canplay", handleCanPlay);
+        return () => audio.removeEventListener("canplay", handleCanPlay);
+      }
     } else {
       audio.pause();
     }
@@ -485,6 +505,79 @@ export default function Editor() {
     toast.success("YAML manifest exported!");
   }, [params.projectId]);
 
+  const handleAudioUpload = useCallback(async (file: File) => {
+    if (!params.projectId) return;
+    
+    setIsUploadingAudio(true);
+    try {
+      // Step 1: Get presigned upload URL
+      const urlResponse = await fetch("/api/uploads/request-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: file.name,
+          size: file.size,
+          contentType: file.type,
+        }),
+      });
+
+      if (!urlResponse.ok) {
+        throw new Error("Failed to get upload URL");
+      }
+
+      const { uploadURL, objectPath } = await urlResponse.json();
+
+      // Step 2: Upload file directly to presigned URL
+      const uploadResponse = await fetch(uploadURL, {
+        method: "PUT",
+        body: file,
+        headers: {
+          "Content-Type": file.type,
+        },
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error("Failed to upload audio file");
+      }
+
+      // Step 3: Get audio duration
+      const audioEl = document.createElement("audio");
+      audioEl.src = URL.createObjectURL(file);
+      await new Promise<void>((resolve) => {
+        audioEl.onloadedmetadata = () => resolve();
+      });
+      const durationMs = Math.round(audioEl.duration * 1000);
+      URL.revokeObjectURL(audioEl.src);
+
+      // Step 4: Update project with audio storage key, filename, and duration
+      const updateResponse = await fetch(`/api/projects/${params.projectId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          audioFilename: file.name,
+          audioStorageKey: objectPath,
+          audioDurationMs: durationMs,
+        }),
+      });
+
+      if (!updateResponse.ok) {
+        throw new Error("Failed to update project with audio info");
+      }
+
+      // Refresh project data and project list
+      queryClient.invalidateQueries({ queryKey: ["project", params.projectId] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success("Audio file uploaded successfully!");
+    } catch (error: any) {
+      console.error("Audio upload error:", error);
+      toast.error(error.message || "Failed to upload audio");
+    } finally {
+      setIsUploadingAudio(false);
+    }
+  }, [params.projectId, queryClient]);
+
   if (authLoading || projectLoading || sectionsLoading || linesLoading) {
     return (
       <div className="h-screen bg-background grain flex items-center justify-center">
@@ -514,16 +607,24 @@ export default function Editor() {
         <audio
           ref={audioRef}
           src={audioSrc}
-          preload="metadata"
+          preload="auto"
           className="hidden"
+          onError={(e) => {
+            console.error("Audio error:", e);
+            toast.error("Failed to load audio file");
+          }}
+          onCanPlay={() => console.log("Audio can play")}
+          onPlay={() => console.log("Audio started playing")}
         />
       )}
       <ProjectHeader
         project={project}
         hasUnsavedChanges={hasUnsavedChanges}
         showNeedsReviewOnly={showNeedsReviewOnly}
+        isUploadingAudio={isUploadingAudio}
         onToggleFilter={() => setShowNeedsReviewOnly((prev) => !prev)}
         onExport={handleExport}
+        onAudioUpload={handleAudioUpload}
       />
 
       <div className="flex-1 overflow-hidden">
