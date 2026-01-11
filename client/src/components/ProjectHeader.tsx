@@ -1,0 +1,139 @@
+import { Project, formatDuration } from "@/lib/mockData";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  ArrowLeft,
+  Download,
+  Settings,
+  FileText,
+  Music,
+  MoreHorizontal,
+  Save,
+  Filter,
+} from "lucide-react";
+import { Link } from "wouter";
+
+interface ProjectHeaderProps {
+  project: Project;
+  hasUnsavedChanges: boolean;
+  showNeedsReviewOnly: boolean;
+  onToggleFilter: () => void;
+  onExport: () => void;
+}
+
+export function ProjectHeader({
+  project,
+  hasUnsavedChanges,
+  showNeedsReviewOnly,
+  onToggleFilter,
+  onExport,
+}: ProjectHeaderProps) {
+  return (
+    <header className="h-14 bg-card border-b border-border flex items-center justify-between px-4 sticky top-0 z-20">
+      <div className="flex items-center gap-3">
+        <Link href="/">
+          <Button
+            data-testid="button-back"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+        </Link>
+
+        <div className="h-6 w-px bg-border" />
+
+        <div>
+          <h1 className="font-serif text-lg font-semibold text-foreground leading-none">
+            {project.title}
+          </h1>
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+              <Music className="h-2.5 w-2.5" />
+              {project.audioFilename}
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              ({formatDuration(project.audioDurationMs)})
+            </span>
+            {hasUnsavedChanges && (
+              <span className="text-[10px] text-primary font-medium flex items-center gap-1">
+                <Save className="h-2.5 w-2.5" />
+                Unsaved
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <Button
+          data-testid="button-filter-review"
+          variant={showNeedsReviewOnly ? "secondary" : "ghost"}
+          size="sm"
+          onClick={onToggleFilter}
+          className={`gap-1.5 text-xs ${
+            showNeedsReviewOnly ? "bg-destructive/10 text-destructive hover:bg-destructive/20" : ""
+          }`}
+        >
+          <Filter className="h-3.5 w-3.5" />
+          Needs Review
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              data-testid="button-export"
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem data-testid="menu-export-yaml" onClick={onExport}>
+              <FileText className="h-4 w-4 mr-2" />
+              Export YAML Manifest
+            </DropdownMenuItem>
+            <DropdownMenuItem data-testid="menu-export-text">
+              <FileText className="h-4 w-4 mr-2" />
+              Export Labeled Text
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem data-testid="menu-slice-audio">
+              <Music className="h-4 w-4 mr-2" />
+              Slice Audio Segments
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              data-testid="button-more"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem data-testid="menu-settings">
+              <Settings className="h-4 w-4 mr-2" />
+              Project Settings
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </header>
+  );
+}

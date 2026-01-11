@@ -1,0 +1,251 @@
+import { useState } from "react";
+import { Line, Section, formatTime } from "@/lib/mockData";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Play,
+  AlertTriangle,
+  Clock,
+  Pencil,
+  Check,
+  X,
+  SplitSquareVertical,
+  Trash2,
+  Plus,
+} from "lucide-react";
+
+interface LineEditorProps {
+  lines: Line[];
+  sections: Section[];
+  activeLineId: string | null;
+  activeSectionId: string | null;
+  onLineSelect: (lineId: string) => void;
+  onLinePlay: (lineId: string) => void;
+  onLineTextChange: (lineId: string, newText: string) => void;
+}
+
+export function LineEditor({
+  lines,
+  sections,
+  activeLineId,
+  activeSectionId,
+  onLineSelect,
+  onLinePlay,
+  onLineTextChange,
+}: LineEditorProps) {
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+
+  const startEditing = (line: Line) => {
+    setEditingLineId(line.id);
+    setEditText(line.text);
+  };
+
+  const saveEdit = () => {
+    if (editingLineId) {
+      onLineTextChange(editingLineId, editText);
+      setEditingLineId(null);
+    }
+  };
+
+  const cancelEdit = () => {
+    setEditingLineId(null);
+    setEditText("");
+  };
+
+  const filteredLines = activeSectionId
+    ? lines.filter((l) => l.sectionId === activeSectionId)
+    : lines;
+
+  const activeSection = sections.find((s) => s.id === activeSectionId);
+
+  return (
+    <div className="h-full flex flex-col bg-card">
+      {activeSection && (
+        <div className="p-4 border-b border-border bg-card/80 backdrop-blur-sm sticky top-0 z-10">
+          <h3 className="font-serif text-lg font-semibold text-foreground">
+            {activeSection.title.replace(/^##\s*/, "")}
+          </h3>
+          <div className="flex items-center gap-3 mt-1 text-sm text-muted-foreground">
+            <span className="timestamp-badge flex items-center gap-1">
+              <Clock className="h-3 w-3" />
+              {formatTime(activeSection.startMs)} – {formatTime(activeSection.endMs)}
+            </span>
+            <span>{filteredLines.length} lines</span>
+            <span className="text-destructive/70">
+              {filteredLines.filter((l) => l.needsReview).length} need review
+            </span>
+          </div>
+        </div>
+      )}
+
+      <ScrollArea className="flex-1 scrollbar-thin">
+        <div className="p-4 space-y-1">
+          {filteredLines.map((line) => {
+            const isActive = line.id === activeLineId;
+            const isEditing = line.id === editingLineId;
+            const hasTimestamps = line.startMs !== null && line.endMs !== null;
+
+            return (
+              <div
+                key={line.id}
+                data-testid={`line-item-${line.id}`}
+                onClick={() => !isEditing && onLineSelect(line.id)}
+                className={`group rounded-lg p-3 cursor-pointer transition-all duration-150 ${
+                  isActive
+                    ? "line-highlight"
+                    : line.needsReview
+                    ? "line-needs-review"
+                    : "hover:bg-secondary/50"
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex-shrink-0 flex flex-col items-center gap-1 pt-0.5">
+                    <span className="text-[10px] font-mono text-muted-foreground w-6 text-right">
+                      {line.position}
+                    </span>
+                    {line.needsReview && (
+                      <Tooltip>
+                        <TooltipTrigger>
+                          <AlertTriangle className="h-3 w-3 text-destructive/70" />
+                        </TooltipTrigger>
+                        <TooltipContent>Needs review</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    {isEditing ? (
+                      <div className="flex flex-col gap-2">
+                        <textarea
+                          data-testid={`input-line-text-${line.id}`}
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          className="w-full p-2 font-greek text-lg leading-relaxed bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring resize-none"
+                          rows={2}
+                          autoFocus
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            data-testid={`button-save-${line.id}`}
+                            size="sm"
+                            onClick={saveEdit}
+                            className="gap-1"
+                          >
+                            <Check className="h-3 w-3" /> Save
+                          </Button>
+                          <Button
+                            data-testid={`button-cancel-${line.id}`}
+                            size="sm"
+                            variant="ghost"
+                            onClick={cancelEdit}
+                            className="gap-1"
+                          >
+                            <X className="h-3 w-3" /> Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="font-greek text-lg leading-relaxed text-foreground">
+                        {line.text}
+                      </p>
+                    )}
+
+                    {!isEditing && (
+                      <div className="flex items-center gap-2 mt-2">
+                        <span
+                          className={`timestamp-badge px-1.5 py-0.5 rounded ${
+                            hasTimestamps
+                              ? "bg-primary/10 text-primary"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {formatTime(line.startMs)}
+                        </span>
+                        <span className="text-muted-foreground text-xs">→</span>
+                        <span
+                          className={`timestamp-badge px-1.5 py-0.5 rounded ${
+                            hasTimestamps
+                              ? "bg-primary/10 text-primary"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {formatTime(line.endMs)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {!isEditing && (
+                    <div className="flex-shrink-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            data-testid={`button-play-line-${line.id}`}
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onLinePlay(line.id);
+                            }}
+                            disabled={!hasTimestamps}
+                          >
+                            <Play className="h-3 w-3" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Play line</TooltipContent>
+                      </Tooltip>
+
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            data-testid={`button-edit-line-${line.id}`}
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startEditing(line);
+                            }}
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Edit text</TooltipContent>
+                      </Tooltip>
+
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            data-testid={`button-split-line-${line.id}`}
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <SplitSquareVertical className="h-3 w-3" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Split line</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          <button
+            data-testid="button-add-line"
+            className="w-full p-3 rounded-lg border border-dashed border-border hover:border-primary/50 hover:bg-primary/5 transition-colors flex items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <Plus className="h-4 w-4" />
+            Add new line
+          </button>
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
