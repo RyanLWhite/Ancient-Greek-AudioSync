@@ -31,9 +31,11 @@ export interface IStorage {
   createLine(line: InsertLine): Promise<Line>;
   getLinesByProject(projectId: string): Promise<Line[]>;
   getLinesBySection(sectionId: string): Promise<Line[]>;
+  getLine(id: string): Promise<Line | undefined>;
   updateLine(id: string, updates: Partial<InsertLine>): Promise<Line | undefined>;
   deleteLine(id: string): Promise<boolean>;
   bulkUpdateLinePositions(lineUpdates: { id: string; position: number }[]): Promise<void>;
+  insertLineAfter(afterLineId: string, text: string): Promise<Line>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -156,6 +158,50 @@ export class DatabaseStorage implements IStorage {
           .where(eq(lines.id, id));
       }
     });
+  }
+
+  async getLine(id: string): Promise<Line | undefined> {
+    const [line] = await db.select().from(lines).where(eq(lines.id, id));
+    return line;
+  }
+
+  async insertLineAfter(afterLineId: string, text: string): Promise<Line> {
+    // Get the line we're inserting after
+    const afterLine = await this.getLine(afterLineId);
+    if (!afterLine) {
+      throw new Error("Line not found");
+    }
+
+    // Get all lines in the project with position > afterLine.position
+    const projectLines = await this.getLinesByProject(afterLine.projectId);
+    const linesToShift = projectLines.filter((l) => l.position > afterLine.position);
+
+    // Use a transaction to shift positions and insert new line
+    const [newLine] = await db.transaction(async (tx) => {
+      // Shift all lines after the target line by 1
+      for (const line of linesToShift) {
+        await tx
+          .update(lines)
+          .set({ position: line.position + 1, updatedAt: new Date() })
+          .where(eq(lines.id, line.id));
+      }
+
+      // Insert the new line
+      return tx
+        .insert(lines)
+        .values({
+          projectId: afterLine.projectId,
+          sectionId: afterLine.sectionId,
+          text,
+          startMs: null,
+          endMs: null,
+          position: afterLine.position + 1,
+          needsReview: true,
+        })
+        .returning();
+    });
+
+    return newLine;
   }
 }
 

@@ -257,6 +257,36 @@ export default function Editor() {
     },
   });
 
+  const insertLineMutation = useMutation({
+    mutationFn: async (afterLineId: string) => {
+      const res = await fetch(`/api/lines/${afterLineId}/insert-after`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ text: "" }),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: (newLine: Line) => {
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      setActiveLineId(newLine.id);
+      toast.success("New line inserted");
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast.error("Failed to insert line");
+    },
+  });
+
   const updateSectionMutation = useMutation({
     mutationFn: async (data: { id: string; updates: Partial<Section> }) => {
       const res = await fetch(`/api/sections/${data.id}`, {
@@ -363,6 +393,13 @@ export default function Editor() {
       deleteLineMutation.mutate(lineId);
     },
     [deleteLineMutation]
+  );
+
+  const handleLineInsert = useCallback(
+    (afterLineId: string) => {
+      insertLineMutation.mutate(afterLineId);
+    },
+    [insertLineMutation]
   );
 
   const handleSectionTimestampChange = useCallback(
@@ -672,6 +709,7 @@ export default function Editor() {
               onLineTextChange={handleLineTextChange}
               onLineTimestampChange={handleLineTimestampChange}
               onLineDelete={handleLineDelete}
+              onLineInsert={handleLineInsert}
             />
           </ResizablePanel>
 

@@ -10,7 +10,6 @@ import {
   Pencil,
   Check,
   X,
-  SplitSquareVertical,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -40,6 +39,7 @@ interface LineEditorProps {
   onLineTextChange: (lineId: string, newText: string) => void;
   onLineTimestampChange: (lineId: string, field: "startMs" | "endMs", value: number | null) => void;
   onLineDelete: (lineId: string) => void;
+  onLineInsert: (afterLineId: string) => void;
 }
 
 export function LineEditor({
@@ -52,6 +52,7 @@ export function LineEditor({
   onLineTextChange,
   onLineTimestampChange,
   onLineDelete,
+  onLineInsert,
 }: LineEditorProps) {
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -233,16 +234,19 @@ export function LineEditor({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
-                            data-testid={`button-split-line-${line.id}`}
+                            data-testid={`button-insert-line-${line.id}`}
                             variant="ghost"
                             size="icon"
                             className="h-7 w-7"
-                            onClick={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onLineInsert(line.id);
+                            }}
                           >
-                            <SplitSquareVertical className="h-3 w-3" />
+                            <Plus className="h-3 w-3" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>Split line</TooltipContent>
+                        <TooltipContent>Insert line below</TooltipContent>
                       </Tooltip>
 
                       <Tooltip>

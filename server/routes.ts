@@ -280,6 +280,29 @@ export async function registerRoutes(
     }
   });
 
+  // Insert new line after an existing line
+  app.post("/api/lines/:id/insert-after", isAuthenticated, async (req: any, res) => {
+    try {
+      const schema = z.object({
+        text: z.string().default(""),
+      });
+
+      const { text } = schema.parse(req.body);
+      const newLine = await storage.insertLineAfter(req.params.id, text);
+      
+      res.json(newLine);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      if (error.message === "Line not found") {
+        return res.status(404).json({ message: "Line not found" });
+      }
+      console.error("Error inserting line:", error);
+      res.status(500).json({ message: "Failed to insert line" });
+    }
+  });
+
   // Bulk update line positions (for reordering after delete)
   app.post("/api/lines/reorder", isAuthenticated, async (req: any, res) => {
     try {
