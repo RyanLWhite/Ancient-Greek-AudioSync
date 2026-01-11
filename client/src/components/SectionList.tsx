@@ -1,17 +1,20 @@
-import { Section, formatTime } from "@/lib/mockData";
+import { Section } from "@/lib/mockData";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronRight, Clock } from "lucide-react";
+import { TimestampInput } from "./TimestampInput";
 
 interface SectionListProps {
   sections: Section[];
   activeSectionId: string | null;
   onSectionClick: (sectionId: string) => void;
+  onSectionTimestampChange: (sectionId: string, field: "startMs" | "endMs", value: number | null) => void;
 }
 
 export function SectionList({
   sections,
   activeSectionId,
   onSectionClick,
+  onSectionTimestampChange,
 }: SectionListProps) {
   return (
     <div className="bg-sidebar border-r border-sidebar-border h-full flex flex-col">
@@ -26,62 +29,70 @@ export function SectionList({
           {sections.map((section, index) => {
             const isActive = section.id === activeSectionId;
             const displayTitle = section.title.replace(/^##\s*/, "");
-            const hasTimestamps = section.startMs !== null;
 
             return (
-              <button
+              <div
                 key={section.id}
                 data-testid={`section-item-${section.id}`}
-                onClick={() => onSectionClick(section.id)}
-                className={`w-full text-left p-3 rounded-lg mb-1 transition-all duration-150 group ${
+                className={`rounded-lg mb-1 transition-all duration-150 ${
                   isActive
                     ? "bg-sidebar-accent border border-sidebar-primary/30 shadow-sm"
                     : "hover:bg-sidebar-accent/50"
                 }`}
               >
-                <div className="flex items-start gap-2">
-                  <span
-                    className={`flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold ${
-                      isActive
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {index + 1}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p
-                      className={`text-sm font-medium truncate ${
-                        isActive ? "text-foreground" : "text-sidebar-foreground"
+                <button
+                  onClick={() => onSectionClick(section.id)}
+                  className="w-full text-left p-3 pb-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <span
+                      className={`flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold ${
+                        isActive
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground"
                       }`}
                     >
-                      {displayTitle}
-                    </p>
-                    <div className="flex items-center gap-2 mt-1">
-                      {hasTimestamps ? (
-                        <span className="timestamp-badge text-muted-foreground flex items-center gap-1">
-                          <Clock className="h-2.5 w-2.5" />
-                          {formatTime(section.startMs)} – {formatTime(section.endMs)}
-                        </span>
-                      ) : (
-                        <span className="timestamp-badge text-muted-foreground/50 italic">
-                          No timestamps
-                        </span>
-                      )}
+                      {index + 1}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p
+                        className={`text-sm font-medium truncate ${
+                          isActive ? "text-foreground" : "text-sidebar-foreground"
+                        }`}
+                      >
+                        {displayTitle}
+                      </p>
                       <span className="text-[10px] text-muted-foreground">
                         {section.lineIds.length} lines
                       </span>
                     </div>
+                    <ChevronRight
+                      className={`h-4 w-4 flex-shrink-0 transition-transform ${
+                        isActive
+                          ? "text-primary rotate-90"
+                          : "text-muted-foreground"
+                      }`}
+                    />
                   </div>
-                  <ChevronRight
-                    className={`h-4 w-4 flex-shrink-0 transition-transform ${
-                      isActive
-                        ? "text-primary rotate-90"
-                        : "text-muted-foreground group-hover:translate-x-0.5"
-                    }`}
-                  />
+                </button>
+
+                <div className="px-3 pb-3 pt-1">
+                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <Clock className="h-2.5 w-2.5" />
+                    <TimestampInput
+                      data-testid={`input-section-start-${section.id}`}
+                      valueMs={section.startMs}
+                      onChange={(value) => onSectionTimestampChange(section.id, "startMs", value)}
+                    />
+                    <span>–</span>
+                    <TimestampInput
+                      data-testid={`input-section-end-${section.id}`}
+                      valueMs={section.endMs}
+                      onChange={(value) => onSectionTimestampChange(section.id, "endMs", value)}
+                    />
+                  </div>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Line, Section, formatTime } from "@/lib/mockData";
+import { Line, Section } from "@/lib/mockData";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { TimestampInput } from "./TimestampInput";
 import {
   Play,
   AlertTriangle,
@@ -11,7 +12,6 @@ import {
   Check,
   X,
   SplitSquareVertical,
-  Trash2,
   Plus,
 } from "lucide-react";
 
@@ -23,6 +23,7 @@ interface LineEditorProps {
   onLineSelect: (lineId: string) => void;
   onLinePlay: (lineId: string) => void;
   onLineTextChange: (lineId: string, newText: string) => void;
+  onLineTimestampChange: (lineId: string, field: "startMs" | "endMs", value: number | null) => void;
 }
 
 export function LineEditor({
@@ -33,6 +34,7 @@ export function LineEditor({
   onLineSelect,
   onLinePlay,
   onLineTextChange,
+  onLineTimestampChange,
 }: LineEditorProps) {
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -70,7 +72,7 @@ export function LineEditor({
           <div className="flex items-center gap-3 mt-1 text-sm text-muted-foreground">
             <span className="timestamp-badge flex items-center gap-1">
               <Clock className="h-3 w-3" />
-              {formatTime(activeSection.startMs)} – {formatTime(activeSection.endMs)}
+              Click timestamps to edit
             </span>
             <span>{filteredLines.length} lines</span>
             <span className="text-destructive/70">
@@ -153,26 +155,21 @@ export function LineEditor({
                     )}
 
                     {!isEditing && (
-                      <div className="flex items-center gap-2 mt-2">
-                        <span
-                          className={`timestamp-badge px-1.5 py-0.5 rounded ${
-                            hasTimestamps
-                              ? "bg-primary/10 text-primary"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {formatTime(line.startMs)}
-                        </span>
+                      <div
+                        className="flex items-center gap-2 mt-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <TimestampInput
+                          data-testid={`input-line-start-${line.id}`}
+                          valueMs={line.startMs}
+                          onChange={(value) => onLineTimestampChange(line.id, "startMs", value)}
+                        />
                         <span className="text-muted-foreground text-xs">→</span>
-                        <span
-                          className={`timestamp-badge px-1.5 py-0.5 rounded ${
-                            hasTimestamps
-                              ? "bg-primary/10 text-primary"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {formatTime(line.endMs)}
-                        </span>
+                        <TimestampInput
+                          data-testid={`input-line-end-${line.id}`}
+                          valueMs={line.endMs}
+                          onChange={(value) => onLineTimestampChange(line.id, "endMs", value)}
+                        />
                       </div>
                     )}
                   </div>

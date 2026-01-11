@@ -19,7 +19,7 @@ import {
 
 export default function Editor() {
   const params = useParams<{ projectId: string }>();
-  const [sections] = useState<Section[]>(mockSections);
+  const [sections, setSections] = useState<Section[]>(mockSections);
   const [lines, setLines] = useState<Line[]>(mockLines);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(
     mockSections[0]?.id || null
@@ -58,7 +58,7 @@ export default function Editor() {
 
   const handleSectionClick = useCallback((sectionId: string) => {
     setActiveSectionId(sectionId);
-    const section = mockSections.find((s) => s.id === sectionId);
+    const section = sections.find((s) => s.id === sectionId);
     if (section && section.startMs !== null) {
       setCurrentTimeMs(section.startMs);
     }
@@ -66,15 +66,15 @@ export default function Editor() {
     if (firstLineId) {
       setActiveLineId(firstLineId);
     }
-  }, []);
+  }, [sections]);
 
   const handleLineSelect = useCallback((lineId: string) => {
     setActiveLineId(lineId);
-    const line = mockLines.find((l) => l.id === lineId);
+    const line = lines.find((l) => l.id === lineId);
     if (line && line.startMs !== null) {
       setCurrentTimeMs(line.startMs);
     }
-  }, []);
+  }, [lines]);
 
   const handleLinePlay = useCallback((lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
@@ -90,6 +90,26 @@ export default function Editor() {
     );
     setHasUnsavedChanges(true);
   }, []);
+
+  const handleLineTimestampChange = useCallback(
+    (lineId: string, field: "startMs" | "endMs", value: number | null) => {
+      setLines((prev) =>
+        prev.map((l) => (l.id === lineId ? { ...l, [field]: value } : l))
+      );
+      setHasUnsavedChanges(true);
+    },
+    []
+  );
+
+  const handleSectionTimestampChange = useCallback(
+    (sectionId: string, field: "startMs" | "endMs", value: number | null) => {
+      setSections((prev) =>
+        prev.map((s) => (s.id === sectionId ? { ...s, [field]: value } : s))
+      );
+      setHasUnsavedChanges(true);
+    },
+    []
+  );
 
   const handleMarkStart = useCallback(() => {
     if (!activeLineId) return;
@@ -215,6 +235,7 @@ export default function Editor() {
               sections={sections}
               activeSectionId={activeSectionId}
               onSectionClick={handleSectionClick}
+              onSectionTimestampChange={handleSectionTimestampChange}
             />
           </ResizablePanel>
 
@@ -233,6 +254,7 @@ export default function Editor() {
               onLineSelect={handleLineSelect}
               onLinePlay={handleLinePlay}
               onLineTextChange={handleLineTextChange}
+              onLineTimestampChange={handleLineTimestampChange}
             />
           </ResizablePanel>
 
