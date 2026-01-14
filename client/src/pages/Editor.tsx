@@ -79,8 +79,11 @@ export default function Editor() {
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
   const rafRef = useRef<number | null>(null);
+  const lastTimeUpdateRef = useRef<number>(0);
   
-  // Ref to track current active line data for looping - avoids stale closures
+  // Refs to track current state values - avoids stale closures in rAF loop
+  const isPlayingRef = useRef(false);
+  const isLoopingRef = useRef(false);
   const activeLineDataRef = useRef<{ startMs: number | null; endMs: number | null } | null>(null);
 
   // Synchronous play helper - starts audio immediately without waiting for React re-render
@@ -135,6 +138,15 @@ export default function Editor() {
       audio.pause();
     }
   }, [isPlaying]);
+
+  // Keep refs synced with state for use in rAF loop (avoids stale closures)
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+  
+  useEffect(() => {
+    isLoopingRef.current = isLooping;
+  }, [isLooping]);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -374,8 +386,8 @@ export default function Editor() {
     }
   }, [serverLines, activeLineId]);
 
-  // High-frequency time display update using requestAnimationFrame (60fps)
-  // This provides smoother time display during playback than the ~4fps timeupdate event
+  // High-frequency audio loop using requestAnimationFrame
+  // Uses refs to avoid stale closures and throttles time state updates to reduce re-renders
   useEffect(() => {
     if (!isPlaying) {
       if (rafRef.current !== null) {
@@ -387,23 +399,41 @@ export default function Editor() {
 
     const updateTime = () => {
       const audio = audioRef.current;
-      if (audio && isPlaying) {
-        const currentMs = Math.round(audio.currentTime * 1000);
+      if (!audio) {
+        rafRef.current = requestAnimationFrame(updateTime);
+        return;
+      }
+      
+      // Check if still playing using ref (avoids stale closure)
+      if (!isPlayingRef.current) {
+        return; // Stop the loop
+      }
+      
+      const currentMs = Math.round(audio.currentTime * 1000);
+      
+      // Throttle time state updates to ~20fps (every 50ms) to reduce React re-renders
+      // This keeps UI responsive while still showing smooth playback progress
+      const now = performance.now();
+      if (now - lastTimeUpdateRef.current >= 50) {
         setCurrentTimeMs(currentMs);
-        
-        // Handle line looping at high frequency for precise loop points
-        // Uses ref to always read latest timestamps (including optimistic updates)
-        if (isLooping) {
-          const lineData = activeLineDataRef.current;
-          if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
-            if (currentMs >= lineData.endMs) {
-              audio.currentTime = lineData.startMs / 1000;
-            }
+        lastTimeUpdateRef.current = now;
+      }
+      
+      // Handle line looping at full 60fps for precise loop points
+      // Uses refs to always read latest values (including optimistic updates)
+      if (isLoopingRef.current) {
+        const lineData = activeLineDataRef.current;
+        if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
+          if (currentMs >= lineData.endMs) {
+            audio.currentTime = lineData.startMs / 1000;
+            // Force immediate time state update after loop
+            setCurrentTimeMs(lineData.startMs);
+            lastTimeUpdateRef.current = now;
           }
         }
-        
-        rafRef.current = requestAnimationFrame(updateTime);
       }
+      
+      rafRef.current = requestAnimationFrame(updateTime);
     };
 
     rafRef.current = requestAnimationFrame(updateTime);
@@ -414,7 +444,7 @@ export default function Editor() {
         rafRef.current = null;
       }
     };
-  }, [isPlaying, isLooping]);
+  }, [isPlaying]);
 
   useEffect(() => {
     if (projectError && isUnauthorizedError(projectError)) {
