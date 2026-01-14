@@ -79,7 +79,7 @@ export default function Editor() {
   const pendingLineUpdatesRef = useRef<Map<string, PendingLineUpdate>>(new Map());
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
-
+  const rafRef = useRef<number | null>(null);
 
   // Sync isPlaying state with audio element
   useEffect(() => {
@@ -351,6 +351,47 @@ export default function Editor() {
     }
   }, [serverLines, activeLineId]);
 
+  // High-frequency time display update using requestAnimationFrame (60fps)
+  // This provides smoother time display during playback than the ~4fps timeupdate event
+  useEffect(() => {
+    if (!isPlaying) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      return;
+    }
+
+    const updateTime = () => {
+      const audio = audioRef.current;
+      if (audio && isPlaying) {
+        const currentMs = Math.round(audio.currentTime * 1000);
+        setCurrentTimeMs(currentMs);
+        
+        // Handle line looping at high frequency for precise loop points
+        if (isLooping && activeLineId) {
+          const activeLine = lines.find((l) => l.id === activeLineId);
+          if (activeLine && activeLine.startMs !== null && activeLine.endMs !== null) {
+            if (currentMs >= activeLine.endMs) {
+              audio.currentTime = activeLine.startMs / 1000;
+            }
+          }
+        }
+        
+        rafRef.current = requestAnimationFrame(updateTime);
+      }
+    };
+
+    rafRef.current = requestAnimationFrame(updateTime);
+
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isPlaying, isLooping, activeLineId, lines]);
+
   useEffect(() => {
     if (projectError && isUnauthorizedError(projectError)) {
       toast.error("Session expired. Redirecting to login...");
@@ -618,22 +659,26 @@ export default function Editor() {
 
   const handleMarkStart = useCallback(() => {
     if (!activeLineId) return;
-    // Use optimistic updates for instant feedback
-    updateLineOptimistically(activeLineId, { startMs: currentTimeMs });
+    // Read audio time directly for precise timestamp (not from stale state)
+    const audio = audioRef.current;
+    const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
+    updateLineOptimistically(activeLineId, { startMs: preciseTimeMs });
   }, [activeLineId, currentTimeMs, updateLineOptimistically]);
 
   const handleMarkEnd = useCallback(() => {
     if (!activeLineId) return;
     const currentIndex = lines.findIndex((l) => l.id === activeLineId);
 
-    // Use optimistic updates for instant feedback
-    updateLineOptimistically(activeLineId, { endMs: currentTimeMs });
+    // Read audio time directly for precise timestamp (not from stale state)
+    const audio = audioRef.current;
+    const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
+    updateLineOptimistically(activeLineId, { endMs: preciseTimeMs });
 
     // Set next line's start time (contiguity mode)
     if (currentIndex < lines.length - 1) {
       const nextLine = lines[currentIndex + 1];
       if (nextLine.startMs === null) {
-        updateLineOptimistically(nextLine.id, { startMs: currentTimeMs });
+        updateLineOptimistically(nextLine.id, { startMs: preciseTimeMs });
       }
       setActiveLineId(nextLine.id);
     }
@@ -662,7 +707,7 @@ export default function Editor() {
   }, [currentTimeMs]);
 
   const handleTimeUpdate = useCallback((audio: HTMLAudioElement) => {
-    const currentMs = Math.floor(audio.currentTime * 1000);
+    const currentMs = Math.round(audio.currentTime * 1000);
     setCurrentTimeMs(currentMs);
     
     // Handle line looping
