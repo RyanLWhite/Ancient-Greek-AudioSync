@@ -79,6 +79,9 @@ export default function Editor() {
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
   const rafRef = useRef<number | null>(null);
+  
+  // Ref to track current active line data for looping - avoids stale closures
+  const activeLineDataRef = useRef<{ startMs: number | null; endMs: number | null } | null>(null);
 
   // Synchronous play helper - starts audio immediately without waiting for React re-render
   // This is critical for precise timing between timestamps and actual playback
@@ -201,6 +204,22 @@ export default function Editor() {
       };
     });
   }, [serverLines, localLineOverrides]);
+
+  // Keep activeLineDataRef updated with latest timestamps (including optimistic updates)
+  // This allows the looping logic to always use current values without stale closures
+  useEffect(() => {
+    if (!activeLineId) {
+      activeLineDataRef.current = null;
+      return;
+    }
+    const activeLine = lines.find((l) => l.id === activeLineId);
+    if (activeLine) {
+      activeLineDataRef.current = {
+        startMs: activeLine.startMs,
+        endMs: activeLine.endMs,
+      };
+    }
+  }, [activeLineId, lines]);
 
   // Debounced save function - batches pending updates and saves them
   const flushPendingUpdates = useCallback(async () => {
@@ -710,17 +729,17 @@ export default function Editor() {
     const currentMs = Math.round(audio.currentTime * 1000);
     setCurrentTimeMs(currentMs);
     
-    // Handle line looping
-    if (isLooping && activeLineId && isPlaying) {
-      const activeLine = lines.find((l) => l.id === activeLineId);
-      if (activeLine && activeLine.startMs !== null && activeLine.endMs !== null) {
+    // Handle line looping - uses ref to always read latest timestamps (including optimistic updates)
+    if (isLooping && isPlaying) {
+      const lineData = activeLineDataRef.current;
+      if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
         // Check if we've passed the end of the current line
-        if (currentMs >= activeLine.endMs) {
-          audio.currentTime = activeLine.startMs / 1000;
+        if (currentMs >= lineData.endMs) {
+          audio.currentTime = lineData.startMs / 1000;
         }
       }
     }
-  }, [isLooping, activeLineId, lines, isPlaying]);
+  }, [isLooping, isPlaying]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
