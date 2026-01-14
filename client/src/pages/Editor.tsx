@@ -73,7 +73,6 @@ export default function Editor() {
   const [audioDuration, setAudioDuration] = useState(0);
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingSeekRef = useRef<number | null>(null);
   
   // Optimistic updates: local pending changes that haven't been saved yet
   const pendingLineUpdatesRef = useRef<Map<string, PendingLineUpdate>>(new Map());
@@ -81,48 +80,53 @@ export default function Editor() {
   const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
   const rafRef = useRef<number | null>(null);
 
-  // Sync isPlaying state with audio element
-  useEffect(() => {
+  // Synchronous play helper - starts audio immediately without waiting for React re-render
+  // This is critical for precise timing between timestamps and actual playback
+  const playAudioAt = useCallback((timeMs: number) => {
     const audio = audioRef.current;
-    if (!audio) {
-      console.log("Audio ref not available");
-      return;
-    }
-
-    if (isPlaying) {
-      // Capture the pending seek time before clearing it
-      const seekTimeMs = pendingSeekRef.current;
-      pendingSeekRef.current = null;
-      
-      // Check if audio is ready to play
-      if (audio.readyState >= 2) {
-        // Apply pending seek before playing
-        if (seekTimeMs !== null) {
-          console.log("Seeking to:", seekTimeMs / 1000, "seconds");
-          audio.currentTime = seekTimeMs / 1000;
-        }
+    if (!audio) return;
+    
+    // Set time and start playback synchronously
+    audio.currentTime = timeMs / 1000;
+    setCurrentTimeMs(timeMs);
+    
+    if (audio.readyState >= 2) {
+      // Audio is ready - play immediately
+      audio.play().catch((err) => {
+        console.error("Error playing audio:", err);
+        toast.error("Could not play audio");
+        setIsPlaying(false);
+      });
+      setIsPlaying(true);
+    } else {
+      // Audio not ready - wait for canplay then play
+      const handleCanPlay = () => {
+        audio.currentTime = timeMs / 1000; // Re-apply seek after buffering
         audio.play().catch((err) => {
           console.error("Error playing audio:", err);
           toast.error("Could not play audio");
           setIsPlaying(false);
         });
-      } else {
-        // Wait for enough data to play
-        const handleCanPlay = () => {
-          // Apply seek time when audio is ready
-          if (seekTimeMs !== null) {
-            console.log("Seeking after canplay to:", seekTimeMs / 1000, "seconds");
-            audio.currentTime = seekTimeMs / 1000;
-          }
-          audio.play().catch((err) => {
-            console.error("Error playing audio after canplay:", err);
-            toast.error("Could not play audio");
-            setIsPlaying(false);
-          });
-          audio.removeEventListener("canplay", handleCanPlay);
-        };
-        audio.addEventListener("canplay", handleCanPlay);
-        return () => audio.removeEventListener("canplay", handleCanPlay);
+        audio.removeEventListener("canplay", handleCanPlay);
+      };
+      audio.addEventListener("canplay", handleCanPlay);
+      setIsPlaying(true);
+    }
+  }, []);
+
+  // Pause/resume sync - handles pause and resume from current position
+  // Note: seeking to a specific time and playing is handled by playAudioAt() in handlers
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (isPlaying) {
+      // Resume playback from current position (no seek needed)
+      if (audio.paused) {
+        audio.play().catch((err) => {
+          console.error("Error resuming audio:", err);
+          setIsPlaying(false);
+        });
       }
     } else {
       audio.pause();
@@ -600,18 +604,14 @@ export default function Editor() {
 
   const handleLinePlay = useCallback(
     (lineId: string) => {
+      setActiveLineId(lineId);
       const line = lines.find((l) => l.id === lineId);
       if (line && line.startMs !== null) {
-        const audio = audioRef.current;
-        setCurrentTimeMs(line.startMs);
-        pendingSeekRef.current = line.startMs;
-        if (audio) {
-          audio.currentTime = line.startMs / 1000;
-        }
-        setIsPlaying(true);
+        // Use synchronous playback for precise timing
+        playAudioAt(line.startMs);
       }
     },
-    [lines]
+    [lines, playAudioAt]
   );
 
   const handleLineTextChange = useCallback(
