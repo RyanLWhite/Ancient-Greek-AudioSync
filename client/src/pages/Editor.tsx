@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +13,12 @@ import {
 } from "@/components/ui/resizable";
 import { toast } from "sonner";
 import { isUnauthorizedError } from "@/lib/auth-utils";
+
+type PendingLineUpdate = {
+  startMs?: number | null;
+  endMs?: number | null;
+  text?: string;
+};
 
 interface Project {
   id: string;
@@ -68,6 +74,11 @@ export default function Editor() {
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  
+  // Optimistic updates: local pending changes that haven't been saved yet
+  const pendingLineUpdatesRef = useRef<Map<string, PendingLineUpdate>>(new Map());
+  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
 
 
   // Sync isPlaying state with audio element
@@ -158,7 +169,7 @@ export default function Editor() {
     enabled: !!params.projectId && isAuthenticated,
   });
 
-  const { data: lines = [], isLoading: linesLoading } = useQuery<Line[]>({
+  const { data: serverLines = [], isLoading: linesLoading } = useQuery<Line[]>({
     queryKey: ["lines", params.projectId],
     queryFn: async () => {
       const res = await fetch(`/api/projects/${params.projectId}/lines`, {
@@ -172,6 +183,162 @@ export default function Editor() {
     enabled: !!params.projectId && isAuthenticated,
   });
 
+  // Merge server lines with local optimistic updates for instant UI feedback
+  const lines = useMemo(() => {
+    if (localLineOverrides.size === 0) return serverLines;
+    return serverLines.map(line => {
+      const override = localLineOverrides.get(line.id);
+      if (!override) return line;
+      return {
+        ...line,
+        startMs: override.startMs !== undefined ? override.startMs : line.startMs,
+        endMs: override.endMs !== undefined ? override.endMs : line.endMs,
+        text: override.text !== undefined ? override.text : line.text,
+      };
+    });
+  }, [serverLines, localLineOverrides]);
+
+  // Debounced save function - batches pending updates and saves them
+  const flushPendingUpdates = useCallback(async () => {
+    const updates = Array.from(pendingLineUpdatesRef.current.entries());
+    if (updates.length === 0) return;
+    
+    // Capture the exact objects we're saving so we can check for concurrent edits later
+    const savingUpdates = updates.map(([lineId, changes]) => ({
+      lineId,
+      changes,
+      originalRef: changes, // Keep reference to detect if it changed during save
+    }));
+    
+    // Save all updates in parallel (don't clear pending yet - wait for results)
+    const savePromises = savingUpdates.map(async ({ lineId, changes, originalRef }) => {
+      try {
+        const res = await fetch(`/api/lines/${lineId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify(changes),
+        });
+        if (!res.ok) {
+          throw new Error(await res.text());
+        }
+        return { lineId, changes, originalRef, success: true };
+      } catch (error) {
+        console.error(`Failed to save line ${lineId}:`, error);
+        return { lineId, changes, originalRef, success: false, error };
+      }
+    });
+    
+    const results = await Promise.all(savePromises);
+    const successes = results.filter(r => r.success);
+    const failures = results.filter(r => !r.success);
+    
+    // Check which saves are still "current" (no newer edits made during the save)
+    const currentSuccesses = successes.filter(({ lineId, originalRef }) => {
+      const currentEntry = pendingLineUpdatesRef.current.get(lineId);
+      return currentEntry === originalRef;
+    });
+    const staleSuccesses = successes.filter(({ lineId, originalRef }) => {
+      const currentEntry = pendingLineUpdatesRef.current.get(lineId);
+      return currentEntry !== originalRef;
+    });
+    
+    // Only remove items that haven't been modified since the save started
+    currentSuccesses.forEach(({ lineId }) => {
+      pendingLineUpdatesRef.current.delete(lineId);
+    });
+    // Stale successes: newer edits exist, keep them queued for next save
+    
+    // Only update cache for saves that are still current (no newer edits)
+    if (currentSuccesses.length > 0) {
+      queryClient.setQueryData<Line[]>(["lines", params.projectId], (oldLines) => {
+        if (!oldLines) return oldLines;
+        return oldLines.map(line => {
+          const saved = currentSuccesses.find(s => s.lineId === line.id);
+          if (!saved) return line;
+          const { changes } = saved;
+          return {
+            ...line,
+            startMs: changes.startMs !== undefined ? changes.startMs : line.startMs,
+            endMs: changes.endMs !== undefined ? changes.endMs : line.endMs,
+            text: changes.text !== undefined ? changes.text : line.text,
+          };
+        });
+      });
+      // Clear local overrides only for current saves
+      setLocalLineOverrides(prev => {
+        const next = new Map(prev);
+        currentSuccesses.forEach(({ lineId }) => {
+          next.delete(lineId);
+        });
+        return next;
+      });
+    }
+    
+    // Check if there are still pending items (failures or concurrent edits)
+    const hasPendingItems = pendingLineUpdatesRef.current.size > 0;
+    
+    if (failures.length > 0) {
+      toast.error(`Failed to save ${failures.length} timestamp(s). Will retry...`);
+    }
+    
+    if (hasPendingItems) {
+      // Still have items to save - schedule retry
+      setHasUnsavedChanges(true);
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+      }
+      saveTimeoutRef.current = setTimeout(() => {
+        flushPendingUpdates();
+      }, failures.length > 0 ? 3000 : 1000); // Longer delay for failures
+    } else {
+      // All saves succeeded and no new edits
+      setHasUnsavedChanges(false);
+    }
+  }, [params.projectId, queryClient]);
+
+  // Schedule debounced save
+  const scheduleSave = useCallback(() => {
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+    }
+    saveTimeoutRef.current = setTimeout(() => {
+      flushPendingUpdates();
+    }, 1000); // Save after 1 second of inactivity
+    setHasUnsavedChanges(true);
+  }, [flushPendingUpdates]);
+
+  // Optimistic update helper for timestamps
+  const updateLineOptimistically = useCallback((lineId: string, updates: PendingLineUpdate) => {
+    // Update local state immediately for instant feedback
+    setLocalLineOverrides(prev => {
+      const next = new Map(prev);
+      const existing = next.get(lineId) || {};
+      next.set(lineId, { ...existing, ...updates });
+      return next;
+    });
+    
+    // Queue for batched save
+    const existing = pendingLineUpdatesRef.current.get(lineId) || {};
+    pendingLineUpdatesRef.current.set(lineId, { ...existing, ...updates });
+    
+    // Schedule debounced save
+    scheduleSave();
+  }, [scheduleSave]);
+
+  // Cleanup on unmount - flush any pending saves
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+      }
+      // Flush synchronously on unmount
+      if (pendingLineUpdatesRef.current.size > 0) {
+        flushPendingUpdates();
+      }
+    };
+  }, [flushPendingUpdates]);
+
   useEffect(() => {
     if (sections.length > 0 && !activeSectionId) {
       setActiveSectionId(sections[0].id);
@@ -179,10 +346,10 @@ export default function Editor() {
   }, [sections, activeSectionId]);
 
   useEffect(() => {
-    if (lines.length > 0 && !activeLineId) {
-      setActiveLineId(lines[0].id);
+    if (serverLines.length > 0 && !activeLineId) {
+      setActiveLineId(serverLines[0].id);
     }
-  }, [lines, activeLineId]);
+  }, [serverLines, activeLineId]);
 
   useEffect(() => {
     if (projectError && isUnauthorizedError(projectError)) {
@@ -415,9 +582,10 @@ export default function Editor() {
 
   const handleLineTimestampChange = useCallback(
     (lineId: string, field: "startMs" | "endMs", value: number | null) => {
-      updateLineMutation.mutate({ id: lineId, updates: { [field]: value } });
+      // Use optimistic updates for timestamps (fast local update + debounced save)
+      updateLineOptimistically(lineId, { [field]: value });
     },
-    [updateLineMutation]
+    [updateLineOptimistically]
   );
 
   const handleLineDelete = useCallback(
@@ -450,32 +618,26 @@ export default function Editor() {
 
   const handleMarkStart = useCallback(() => {
     if (!activeLineId) return;
-    updateLineMutation.mutate({
-      id: activeLineId,
-      updates: { startMs: currentTimeMs },
-    });
-  }, [activeLineId, currentTimeMs, updateLineMutation]);
+    // Use optimistic updates for instant feedback
+    updateLineOptimistically(activeLineId, { startMs: currentTimeMs });
+  }, [activeLineId, currentTimeMs, updateLineOptimistically]);
 
   const handleMarkEnd = useCallback(() => {
     if (!activeLineId) return;
     const currentIndex = lines.findIndex((l) => l.id === activeLineId);
 
-    updateLineMutation.mutate({
-      id: activeLineId,
-      updates: { endMs: currentTimeMs },
-    });
+    // Use optimistic updates for instant feedback
+    updateLineOptimistically(activeLineId, { endMs: currentTimeMs });
 
+    // Set next line's start time (contiguity mode)
     if (currentIndex < lines.length - 1) {
       const nextLine = lines[currentIndex + 1];
       if (nextLine.startMs === null) {
-        updateLineMutation.mutate({
-          id: nextLine.id,
-          updates: { startMs: currentTimeMs },
-        });
+        updateLineOptimistically(nextLine.id, { startMs: currentTimeMs });
       }
       setActiveLineId(nextLine.id);
     }
-  }, [activeLineId, currentTimeMs, lines, updateLineMutation]);
+  }, [activeLineId, currentTimeMs, lines, updateLineOptimistically]);
 
   const handleSeek = useCallback(
     (ms: number) => {
