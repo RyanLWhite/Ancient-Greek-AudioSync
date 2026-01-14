@@ -392,11 +392,12 @@ export default function Editor() {
         setCurrentTimeMs(currentMs);
         
         // Handle line looping at high frequency for precise loop points
-        if (isLooping && activeLineId) {
-          const activeLine = lines.find((l) => l.id === activeLineId);
-          if (activeLine && activeLine.startMs !== null && activeLine.endMs !== null) {
-            if (currentMs >= activeLine.endMs) {
-              audio.currentTime = activeLine.startMs / 1000;
+        // Uses ref to always read latest timestamps (including optimistic updates)
+        if (isLooping) {
+          const lineData = activeLineDataRef.current;
+          if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
+            if (currentMs >= lineData.endMs) {
+              audio.currentTime = lineData.startMs / 1000;
             }
           }
         }
@@ -413,7 +414,7 @@ export default function Editor() {
         rafRef.current = null;
       }
     };
-  }, [isPlaying, isLooping, activeLineId, lines]);
+  }, [isPlaying, isLooping]);
 
   useEffect(() => {
     if (projectError && isUnauthorizedError(projectError)) {
