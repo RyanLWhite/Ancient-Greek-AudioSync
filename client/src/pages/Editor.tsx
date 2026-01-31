@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/resizable";
 import { toast } from "sonner";
 import { isUnauthorizedError } from "@/lib/auth-utils";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { List, FileText, Headphones } from "lucide-react";
 
 type PendingLineUpdate = {
   startMs?: number | null;
@@ -60,10 +62,12 @@ export default function Editor() {
   const [, navigate] = useLocation();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
 
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const [showNeedsReviewOnly, setShowNeedsReviewOnly] = useState(false);
+  const [mobileTab, setMobileTab] = useState<"sections" | "lines" | "audio">("lines");
 
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -985,87 +989,249 @@ export default function Editor() {
         onAudioUpload={handleAudioUpload}
       />
 
-      <div className="flex-1 overflow-hidden">
-        <ResizablePanelGroup direction="horizontal">
-          <ResizablePanel defaultSize={20} minSize={15} maxSize={30}>
-            <SectionList
-              sections={sections}
-              lines={lines}
-              activeSectionId={activeSectionId}
-              onSectionClick={handleSectionClick}
-              onSectionTimestampChange={handleSectionTimestampChange}
-            />
-          </ResizablePanel>
-
-          <ResizableHandle withHandle />
-
-          <ResizablePanel defaultSize={50} minSize={30}>
-            <LineEditor
-              lines={
-                showNeedsReviewOnly
-                  ? lines.filter((l) => l.needsReview)
-                  : lines
-              }
-              sections={sections}
-              activeLineId={activeLineId}
-              activeSectionId={activeSectionId}
-              onLineSelect={handleLineSelect}
-              onLinePlay={handleLinePlay}
-              onLineTextChange={handleLineTextChange}
-              onLineTimestampChange={handleLineTimestampChange}
-              onLineDelete={handleLineDelete}
-              onLineInsert={handleLineInsert}
-              onSectionAddLines={handleSectionAddLines}
-            />
-          </ResizablePanel>
-
-          <ResizableHandle withHandle />
-
-          <ResizablePanel defaultSize={30} minSize={25} maxSize={40}>
-            <div className="h-full p-4 bg-background overflow-auto scrollbar-thin">
-              <AudioControls
-                currentTimeMs={currentTimeMs}
-                durationMs={audioDuration || project.audioDurationMs || 300000}
-                isPlaying={isPlaying}
-                playbackSpeed={playbackSpeed}
-                isLooping={isLooping}
-                onPlayPause={() => setIsPlaying((prev) => !prev)}
-                onSeek={handleSeek}
-                onRewind={handleRewind}
-                onSpeedChange={setPlaybackSpeed}
-                onLoopToggle={() => setIsLooping((prev) => !prev)}
-                onMarkStart={handleMarkStart}
-                onMarkEnd={handleMarkEnd}
+      {isMobile ? (
+        <>
+          <div className="flex-1 overflow-hidden pb-36">
+            {mobileTab === "sections" && (
+              <SectionList
+                sections={sections}
+                lines={lines}
+                activeSectionId={activeSectionId}
+                onSectionClick={(sectionId) => {
+                  handleSectionClick(sectionId);
+                  setMobileTab("lines");
+                }}
+                onSectionTimestampChange={handleSectionTimestampChange}
               />
+            )}
 
-              <div className="mt-6 p-4 bg-card border border-border rounded-xl">
-                <h3 className="text-sm font-semibold text-foreground mb-3">
-                  Current Selection
-                </h3>
-                {activeLineId && (
-                  <div className="space-y-2">
-                    <p className="font-greek text-base text-foreground leading-relaxed">
-                      {lines.find((l) => l.id === activeLineId)?.text}
-                    </p>
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>
-                        Line {lines.find((l) => l.id === activeLineId)?.position}
-                      </span>
-                      <span>•</span>
-                      <span>
-                        Section:{" "}
-                        {sections
-                          .find((s) => s.id === activeSectionId)
-                          ?.title.replace(/^##\s*/, "")}
-                      </span>
+            {mobileTab === "lines" && (
+              <LineEditor
+                lines={
+                  showNeedsReviewOnly
+                    ? lines.filter((l) => l.needsReview)
+                    : lines
+                }
+                sections={sections}
+                activeLineId={activeLineId}
+                activeSectionId={activeSectionId}
+                onLineSelect={handleLineSelect}
+                onLinePlay={handleLinePlay}
+                onLineTextChange={handleLineTextChange}
+                onLineTimestampChange={handleLineTimestampChange}
+                onLineDelete={handleLineDelete}
+                onLineInsert={handleLineInsert}
+                onSectionAddLines={handleSectionAddLines}
+              />
+            )}
+
+            {mobileTab === "audio" && (
+              <div className="h-full p-4 bg-background overflow-auto">
+                <AudioControls
+                  currentTimeMs={currentTimeMs}
+                  durationMs={audioDuration || project.audioDurationMs || 300000}
+                  isPlaying={isPlaying}
+                  playbackSpeed={playbackSpeed}
+                  isLooping={isLooping}
+                  onPlayPause={() => setIsPlaying((prev) => !prev)}
+                  onSeek={handleSeek}
+                  onRewind={handleRewind}
+                  onSpeedChange={setPlaybackSpeed}
+                  onLoopToggle={() => setIsLooping((prev) => !prev)}
+                  onMarkStart={handleMarkStart}
+                  onMarkEnd={handleMarkEnd}
+                />
+
+                <div className="mt-6 p-4 bg-card border border-border rounded-xl">
+                  <h3 className="text-sm font-semibold text-foreground mb-3">
+                    Current Selection
+                  </h3>
+                  {activeLineId && (
+                    <div className="space-y-2">
+                      <p className="font-greek text-base text-foreground leading-relaxed">
+                        {lines.find((l) => l.id === activeLineId)?.text}
+                      </p>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>
+                          Line {lines.find((l) => l.id === activeLineId)?.position}
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Section:{" "}
+                          {sections
+                            .find((s) => s.id === activeSectionId)
+                            ?.title.replace(/^##\s*/, "")}
+                        </span>
+                      </div>
                     </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="fixed bottom-0 left-0 right-0 bg-card border-t border-border z-30 pb-[env(safe-area-inset-bottom)]">
+            <div className="px-3 py-2 border-b border-border bg-card/95 backdrop-blur-sm">
+              <div className="flex items-center justify-center gap-4">
+                <button
+                  data-testid="mobile-play-pause"
+                  onClick={() => setIsPlaying((prev) => !prev)}
+                  className="h-10 w-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg"
+                >
+                  {isPlaying ? (
+                    <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
+                      <rect x="6" y="4" width="4" height="16" />
+                      <rect x="14" y="4" width="4" height="16" />
+                    </svg>
+                  ) : (
+                    <svg className="h-5 w-5 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  )}
+                </button>
+                <div className="flex-1 max-w-xs">
+                  <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-100"
+                      style={{
+                        width: `${
+                          (audioDuration || project.audioDurationMs || 300000) > 0
+                            ? (currentTimeMs / (audioDuration || project.audioDurationMs || 300000)) * 100
+                            : 0
+                        }%`,
+                      }}
+                    />
                   </div>
-                )}
+                </div>
+                <span className="text-xs text-muted-foreground font-mono min-w-[3rem] text-center">
+                  {Math.floor(currentTimeMs / 60000)}:{String(Math.floor((currentTimeMs % 60000) / 1000)).padStart(2, "0")}
+                </span>
               </div>
             </div>
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </div>
+
+            <div className="flex">
+              <button
+                data-testid="mobile-tab-sections"
+                onClick={() => setMobileTab("sections")}
+                className={`flex-1 py-3 flex flex-col items-center gap-1 transition-colors ${
+                  mobileTab === "sections"
+                    ? "text-primary bg-primary/10"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <List className="h-5 w-5" />
+                <span className="text-xs font-medium">Sections</span>
+              </button>
+              <button
+                data-testid="mobile-tab-lines"
+                onClick={() => setMobileTab("lines")}
+                className={`flex-1 py-3 flex flex-col items-center gap-1 transition-colors ${
+                  mobileTab === "lines"
+                    ? "text-primary bg-primary/10"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileText className="h-5 w-5" />
+                <span className="text-xs font-medium">Lines</span>
+              </button>
+              <button
+                data-testid="mobile-tab-audio"
+                onClick={() => setMobileTab("audio")}
+                className={`flex-1 py-3 flex flex-col items-center gap-1 transition-colors ${
+                  mobileTab === "audio"
+                    ? "text-primary bg-primary/10"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Headphones className="h-5 w-5" />
+                <span className="text-xs font-medium">Audio</span>
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="flex-1 overflow-hidden">
+          <ResizablePanelGroup direction="horizontal">
+            <ResizablePanel defaultSize={20} minSize={15} maxSize={30}>
+              <SectionList
+                sections={sections}
+                lines={lines}
+                activeSectionId={activeSectionId}
+                onSectionClick={handleSectionClick}
+                onSectionTimestampChange={handleSectionTimestampChange}
+              />
+            </ResizablePanel>
+
+            <ResizableHandle withHandle />
+
+            <ResizablePanel defaultSize={50} minSize={30}>
+              <LineEditor
+                lines={
+                  showNeedsReviewOnly
+                    ? lines.filter((l) => l.needsReview)
+                    : lines
+                }
+                sections={sections}
+                activeLineId={activeLineId}
+                activeSectionId={activeSectionId}
+                onLineSelect={handleLineSelect}
+                onLinePlay={handleLinePlay}
+                onLineTextChange={handleLineTextChange}
+                onLineTimestampChange={handleLineTimestampChange}
+                onLineDelete={handleLineDelete}
+                onLineInsert={handleLineInsert}
+                onSectionAddLines={handleSectionAddLines}
+              />
+            </ResizablePanel>
+
+            <ResizableHandle withHandle />
+
+            <ResizablePanel defaultSize={30} minSize={25} maxSize={40}>
+              <div className="h-full p-4 bg-background overflow-auto scrollbar-thin">
+                <AudioControls
+                  currentTimeMs={currentTimeMs}
+                  durationMs={audioDuration || project.audioDurationMs || 300000}
+                  isPlaying={isPlaying}
+                  playbackSpeed={playbackSpeed}
+                  isLooping={isLooping}
+                  onPlayPause={() => setIsPlaying((prev) => !prev)}
+                  onSeek={handleSeek}
+                  onRewind={handleRewind}
+                  onSpeedChange={setPlaybackSpeed}
+                  onLoopToggle={() => setIsLooping((prev) => !prev)}
+                  onMarkStart={handleMarkStart}
+                  onMarkEnd={handleMarkEnd}
+                />
+
+                <div className="mt-6 p-4 bg-card border border-border rounded-xl">
+                  <h3 className="text-sm font-semibold text-foreground mb-3">
+                    Current Selection
+                  </h3>
+                  {activeLineId && (
+                    <div className="space-y-2">
+                      <p className="font-greek text-base text-foreground leading-relaxed">
+                        {lines.find((l) => l.id === activeLineId)?.text}
+                      </p>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>
+                          Line {lines.find((l) => l.id === activeLineId)?.position}
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Section:{" "}
+                          {sections
+                            .find((s) => s.id === activeSectionId)
+                            ?.title.replace(/^##\s*/, "")}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </div>
+      )}
     </div>
   );
 }

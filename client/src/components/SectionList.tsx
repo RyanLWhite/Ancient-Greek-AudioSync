@@ -26,8 +26,8 @@ export function SectionList({
   lines = [],
 }: SectionListProps) {
   return (
-    <div className="bg-sidebar border-r border-sidebar-border h-full flex flex-col">
-      <div className="p-4 border-b border-sidebar-border">
+    <div className="bg-sidebar md:border-r border-sidebar-border h-full flex flex-col">
+      <div className="p-3 md:p-4 border-b border-sidebar-border">
         <h2 className="text-sm font-semibold text-sidebar-foreground tracking-wide uppercase">
           Sections
         </h2>

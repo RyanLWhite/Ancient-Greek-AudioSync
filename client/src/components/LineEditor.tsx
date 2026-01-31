@@ -111,12 +111,12 @@ export function LineEditor({
   return (
     <div className="h-full flex flex-col bg-card">
       {activeSection && (
-        <div className="p-4 border-b border-border bg-card/80 backdrop-blur-sm sticky top-0 z-10">
-          <h3 className="font-serif text-lg font-semibold text-foreground">
+        <div className="p-3 md:p-4 border-b border-border bg-card/80 backdrop-blur-sm sticky top-0 z-10">
+          <h3 className="font-serif text-base md:text-lg font-semibold text-foreground">
             {activeSection.title.replace(/^##\s*/, "")}
           </h3>
-          <div className="flex items-center gap-3 mt-1 text-sm text-muted-foreground">
-            <span className="timestamp-badge flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-2 md:gap-3 mt-1 text-xs md:text-sm text-muted-foreground">
+            <span className="timestamp-badge flex items-center gap-1 hidden sm:flex">
               <Clock className="h-3 w-3" />
               Click timestamps to edit
             </span>
@@ -129,7 +129,7 @@ export function LineEditor({
       )}
 
       <ScrollArea className="flex-1 scrollbar-thin">
-        <div className="p-4 space-y-1">
+        <div className="p-2 md:p-4 space-y-1">
           {filteredLines.map((line) => {
             const isActive = line.id === activeLineId;
             const isEditing = line.id === editingLineId;
@@ -195,7 +195,7 @@ export function LineEditor({
                         </div>
                       </div>
                     ) : (
-                      <p className="font-greek text-lg leading-relaxed text-foreground">
+                      <p className="font-greek text-base md:text-lg leading-relaxed text-foreground">
                         {line.text}
                       </p>
                     )}
@@ -221,7 +221,7 @@ export function LineEditor({
                   </div>
 
                   {!isEditing && (
-                    <div className="flex-shrink-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className={`flex-shrink-0 flex items-center gap-1 transition-opacity ${isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button

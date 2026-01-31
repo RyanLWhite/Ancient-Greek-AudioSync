@@ -49,8 +49,8 @@ export function AudioControls({
   const progress = durationMs > 0 ? (currentTimeMs / durationMs) * 100 : 0;
 
   return (
-    <div className="bg-card border border-border rounded-xl p-5 shadow-md">
-      <div className="flex items-center justify-between mb-4">
+    <div className="bg-card border border-border rounded-xl p-3 md:p-5 shadow-md">
+      <div className="flex items-center justify-between mb-3 md:mb-4">
         <span className="timestamp-badge text-muted-foreground">
           {formatTime(currentTimeMs)}
         </span>
@@ -59,7 +59,7 @@ export function AudioControls({
         </span>
       </div>
 
-      <div className="mb-6">
+      <div className="mb-4 md:mb-6">
         <Slider
           data-testid="slider-timeline"
           value={[progress]}
@@ -70,7 +70,7 @@ export function AudioControls({
         />
       </div>
 
-      <div className="flex items-center justify-center gap-2 mb-5">
+      <div className="flex items-center justify-center gap-2 mb-4 md:mb-5">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -78,7 +78,7 @@ export function AudioControls({
               variant="ghost"
               size="icon"
               onClick={onRewind}
-              className="h-10 w-10 rounded-full hover:bg-secondary"
+              className="h-9 w-9 md:h-10 md:w-10 rounded-full hover:bg-secondary"
             >
               <RotateCcw className="h-4 w-4" />
             </Button>
@@ -91,12 +91,12 @@ export function AudioControls({
           variant="default"
           size="icon"
           onClick={onPlayPause}
-          className="h-14 w-14 rounded-full shadow-lg animate-pulse-gold"
+          className="h-12 w-12 md:h-14 md:w-14 rounded-full shadow-lg animate-pulse-gold"
         >
           {isPlaying ? (
-            <Pause className="h-6 w-6" />
+            <Pause className="h-5 w-5 md:h-6 md:w-6" />
           ) : (
-            <Play className="h-6 w-6 ml-0.5" />
+            <Play className="h-5 w-5 md:h-6 md:w-6 ml-0.5" />
           )}
         </Button>
 
@@ -107,7 +107,7 @@ export function AudioControls({
               variant={isLooping ? "secondary" : "ghost"}
               size="icon"
               onClick={onLoopToggle}
-              className={`h-10 w-10 rounded-full ${
+              className={`h-9 w-9 md:h-10 md:w-10 rounded-full ${
                 isLooping ? "bg-primary/20 text-primary" : "hover:bg-secondary"
               }`}
             >
@@ -127,7 +127,7 @@ export function AudioControls({
                 variant="ghost"
                 size="sm"
                 onClick={() => setShowSpeedMenu(!showSpeedMenu)}
-                className="gap-1.5 text-xs font-mono"
+                className="gap-1 md:gap-1.5 text-xs font-mono px-2 md:px-3"
               >
                 <Gauge className="h-3.5 w-3.5" />
                 {playbackSpeed}x
@@ -157,7 +157,7 @@ export function AudioControls({
           )}
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex gap-1.5 md:gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -165,10 +165,10 @@ export function AudioControls({
                 variant="outline"
                 size="sm"
                 onClick={onMarkStart}
-                className="gap-1.5 text-xs border-primary/30 hover:bg-primary/10 hover:border-primary/50"
+                className="gap-1 md:gap-1.5 text-xs border-primary/30 hover:bg-primary/10 hover:border-primary/50 px-2 md:px-3"
               >
                 <Flag className="h-3.5 w-3.5" />
-                Mark Start
+                <span className="hidden sm:inline">Mark</span> Start
               </Button>
             </TooltipTrigger>
             <TooltipContent>Set start time (S)</TooltipContent>
@@ -181,10 +181,10 @@ export function AudioControls({
                 variant="outline"
                 size="sm"
                 onClick={onMarkEnd}
-                className="gap-1.5 text-xs border-primary/30 hover:bg-primary/10 hover:border-primary/50"
+                className="gap-1 md:gap-1.5 text-xs border-primary/30 hover:bg-primary/10 hover:border-primary/50 px-2 md:px-3"
               >
                 <FlagOff className="h-3.5 w-3.5" />
-                Mark End
+                <span className="hidden sm:inline">Mark</span> End
               </Button>
             </TooltipTrigger>
             <TooltipContent>Set end time (E)</TooltipContent>
@@ -192,7 +192,7 @@ export function AudioControls({
         </div>
       </div>
 
-      <div className="mt-4 pt-4 border-t border-border">
+      <div className="mt-3 md:mt-4 pt-3 md:pt-4 border-t border-border hidden sm:block">
         <p className="text-[10px] text-muted-foreground text-center tracking-wide uppercase">
           Hotkeys: Space = Play · ← = Rewind · S = Start · E = End · ↑↓ = Navigate
         </p>

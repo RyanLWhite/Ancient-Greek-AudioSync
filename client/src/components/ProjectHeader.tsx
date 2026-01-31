@@ -70,32 +70,33 @@ export function ProjectHeader({
   };
 
   return (
-    <header className="h-14 bg-card border-b border-border flex items-center justify-between px-4 sticky top-0 z-20">
-      <div className="flex items-center gap-3">
+    <header className="h-12 md:h-14 bg-card border-b border-border flex items-center justify-between px-2 md:px-4 sticky top-0 z-20">
+      <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
         <Link href="/">
           <Button
             data-testid="button-back"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
+            className="h-8 w-8 shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
 
-        <div className="h-6 w-px bg-border" />
+        <div className="h-6 w-px bg-border hidden md:block" />
 
-        <div>
-          <h1 className="font-serif text-lg font-semibold text-foreground leading-none">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-serif text-sm md:text-lg font-semibold text-foreground leading-none truncate">
             {project.title}
           </h1>
           <div className="flex items-center gap-2 mt-0.5">
-            <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-              <Music className="h-2.5 w-2.5" />
-              {project.audioFilename}
+            <span className="text-[10px] text-muted-foreground flex items-center gap-1 truncate">
+              <Music className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate hidden sm:inline">{project.audioFilename}</span>
+              <span className="truncate sm:hidden">{project.audioFilename.length > 15 ? project.audioFilename.slice(0, 12) + "..." : project.audioFilename}</span>
             </span>
             {project.audioStorageKey ? (
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-[10px] text-muted-foreground shrink-0">
                 ({formatDuration(project.audioDurationMs)})
               </span>
             ) : (
@@ -111,37 +112,38 @@ export function ProjectHeader({
                   data-testid="button-upload-audio"
                   variant="outline"
                   size="sm"
-                  className="h-5 px-2 text-[10px] gap-1"
+                  className="h-5 px-2 text-[10px] gap-1 shrink-0"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploadingAudio}
                 >
                   <Upload className="h-2.5 w-2.5" />
-                  {isUploadingAudio ? "Uploading..." : "Upload Audio"}
+                  <span className="hidden sm:inline">{isUploadingAudio ? "Uploading..." : "Upload Audio"}</span>
+                  <span className="sm:hidden">{isUploadingAudio ? "..." : "Upload"}</span>
                 </Button>
               </>
             )}
             {hasUnsavedChanges && (
-              <span className="text-[10px] text-primary font-medium flex items-center gap-1">
+              <span className="text-[10px] text-primary font-medium flex items-center gap-1 shrink-0">
                 <Save className="h-2.5 w-2.5" />
-                Unsaved
+                <span className="hidden sm:inline">Unsaved</span>
               </span>
             )}
           </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1 md:gap-2 shrink-0">
         <Button
           data-testid="button-filter-review"
           variant={showNeedsReviewOnly ? "secondary" : "ghost"}
           size="sm"
           onClick={onToggleFilter}
-          className={`gap-1.5 text-xs ${
+          className={`gap-1 md:gap-1.5 text-xs px-2 md:px-3 ${
             showNeedsReviewOnly ? "bg-destructive/10 text-destructive hover:bg-destructive/20" : ""
           }`}
         >
           <Filter className="h-3.5 w-3.5" />
-          Needs Review
+          <span className="hidden sm:inline">Needs Review</span>
         </Button>
 
         <DropdownMenu>
@@ -150,10 +152,10 @@ export function ProjectHeader({
               data-testid="button-export"
               variant="outline"
               size="sm"
-              className="gap-1.5 text-xs"
+              className="gap-1 md:gap-1.5 text-xs px-2 md:px-3"
             >
               <Download className="h-3.5 w-3.5" />
-              Export
+              <span className="hidden sm:inline">Export</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
