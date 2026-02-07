@@ -45,6 +45,7 @@ interface ProjectHeaderProps {
   onToggleFilter: () => void;
   onExport: () => void;
   onExportText: () => void;
+  onExportJson: () => void;
   onSliceAudio: () => void;
   onAudioUpload?: (file: File) => void;
 }
@@ -58,6 +59,7 @@ export function ProjectHeader({
   onToggleFilter,
   onExport,
   onExportText,
+  onExportJson,
   onSliceAudio,
   onAudioUpload,
 }: ProjectHeaderProps) {
@@ -170,6 +172,10 @@ export function ProjectHeader({
             <DropdownMenuItem data-testid="menu-export-text" onClick={onExportText}>
               <FileText className="h-4 w-4 mr-2" />
               Export Labeled Text
+            </DropdownMenuItem>
+            <DropdownMenuItem data-testid="menu-export-json" onClick={onExportJson}>
+              <Download className="h-4 w-4 mr-2" />
+              Export Project (.logion.json)
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem data-testid="menu-slice-audio" onClick={onSliceAudio} disabled={isSlicingAudio || !project.audioStorageKey}>

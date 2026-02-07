@@ -2,7 +2,7 @@
 
 ## Overview
 
-Logion is a web application for creating precise timestamps for Ancient Greek audio recordings. It enables scholars and students to map audio timelines to editable text with a two-level hierarchy: Sections (logical paragraph/speech chunks) and Lines (sentence-level segments). The tool supports synchronized playback, timestamp editing via hotkeys, and export functionality for TTS training data generation.
+Logion is a web application for creating precise timestamps for Ancient Greek audio recordings. It enables scholars and students to map audio timelines to editable text with a two-level hierarchy: Sections (logical paragraph/speech chunks) and Lines (sentence-level segments). The tool supports synchronized playback, timestamp editing via hotkeys, and export functionality for TTS training data generation. Projects can be imported and exported via a portable `.logion.json` interchange format.
 
 ## User Preferences
 

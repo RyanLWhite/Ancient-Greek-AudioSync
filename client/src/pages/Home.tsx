@@ -28,6 +28,7 @@ import {
   X,
   LogOut,
   Trash2,
+  Download,
 } from "lucide-react";
 import { toast } from "sonner";
 import { isUnauthorizedError } from "@/lib/auth-utils";
@@ -166,9 +167,11 @@ function ProjectsPage() {
   const [audioFile, setAudioFile] = useState<DroppedFile | null>(null);
   const [textDragOver, setTextDragOver] = useState(false);
   const [audioDragOver, setAudioDragOver] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   const textInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const { data: projects = [], isLoading, error } = useQuery<Project[]>({
     queryKey: ["projects"],
@@ -246,6 +249,54 @@ function ProjectsPage() {
       setTimeout(() => { window.location.href = "/api/login"; }, 500);
     }
   }, [error]);
+
+  const handleImportProject = async (file: File) => {
+    setIsImporting(true);
+    try {
+      const content = await file.text();
+      const parsed = JSON.parse(content);
+
+      const res = await fetch("/api/projects/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(parsed),
+      });
+
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.message || "Failed to import project");
+      }
+
+      const data = await res.json();
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success(`Project imported! ${data.sectionsCreated} sections, ${data.linesCreated} lines.`);
+      navigate(`/project/${data.project.id}`);
+    } catch (error: any) {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
+        return;
+      }
+      if (error instanceof SyntaxError) {
+        toast.error("Invalid file format. Please select a valid .logion.json file.");
+      } else {
+        toast.error(error.message || "Failed to import project");
+      }
+    } finally {
+      setIsImporting(false);
+      if (importInputRef.current) {
+        importInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleImportInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      handleImportProject(file);
+    }
+  };
 
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -374,6 +425,23 @@ function ProjectsPage() {
                 {user.firstName || user.email}
               </div>
             )}
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,.logion.json"
+              className="hidden"
+              onChange={handleImportInputChange}
+            />
+            <Button
+              data-testid="button-import-project"
+              variant="outline"
+              className="gap-2"
+              disabled={isImporting}
+              onClick={() => importInputRef.current?.click()}
+            >
+              <Download className="h-4 w-4" />
+              {isImporting ? "Importing..." : "Import"}
+            </Button>
             <Dialog open={isCreateOpen} onOpenChange={(open) => {
               setIsCreateOpen(open);
               if (!open) resetForm();

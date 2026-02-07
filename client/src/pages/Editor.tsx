@@ -909,6 +909,13 @@ export default function Editor() {
     toast.success("Labeled text exported!");
   }, [params.projectId]);
 
+  const handleExportJson = useCallback(() => {
+    if (!params.projectId) return;
+    
+    window.open(`/api/projects/${params.projectId}/export/json`, "_blank");
+    toast.success("Project exported as .logion.json!");
+  }, [params.projectId]);
+
   const handleSliceAudio = useCallback(async () => {
     if (!project?.audioStorageKey || !lines || lines.length === 0) return;
 
@@ -1108,6 +1115,7 @@ export default function Editor() {
         onToggleFilter={() => setShowNeedsReviewOnly((prev) => !prev)}
         onExport={handleExport}
         onExportText={handleExportText}
+        onExportJson={handleExportJson}
         onSliceAudio={handleSliceAudio}
         onAudioUpload={handleAudioUpload}
       />

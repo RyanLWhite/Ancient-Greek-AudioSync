@@ -1,6 +1,8 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { db } from "./db";
+import { projects, sections as sectionsTable, lines as linesTable } from "@shared/schema";
 import { isAuthenticated } from "./replit_integrations/auth";
 import { insertProjectSchema, insertSectionSchema, insertLineSchema } from "@shared/schema";
 import { z } from "zod";
@@ -474,6 +476,153 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error exporting YAML:", error);
       res.status(500).json({ message: "Failed to export YAML" });
+    }
+  });
+
+  // Export project as JSON interchange format
+  app.get("/api/projects/:projectId/export/json", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const sections = await storage.getSectionsByProject(req.params.projectId);
+      const lines = await storage.getLinesByProject(req.params.projectId);
+
+      const sortedSections = [...sections].sort((a, b) => a.position - b.position);
+      const sortedLines = [...lines].sort((a, b) => a.position - b.position);
+
+      const exportData = {
+        formatVersion: "1.0",
+        exportedAt: new Date().toISOString(),
+        project: {
+          title: project.title,
+          audioFilename: project.audioFilename,
+          audioDurationMs: project.audioDurationMs ?? null,
+        },
+        sections: sortedSections.map((section) => ({
+          title: section.title,
+          position: section.position,
+          startMs: section.startMs ?? null,
+          endMs: section.endMs ?? null,
+          lines: sortedLines
+            .filter((l) => l.sectionId === section.id)
+            .map((line) => ({
+              text: line.text,
+              position: line.position,
+              startMs: line.startMs ?? null,
+              endMs: line.endMs ?? null,
+              needsReview: line.needsReview,
+            })),
+        })),
+      };
+
+      const sanitizedTitle = project.title.replace(/[^a-z0-9]/gi, "_");
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedTitle}.logion.json"`);
+      res.send(JSON.stringify(exportData, null, 2));
+    } catch (error) {
+      console.error("Error exporting JSON:", error);
+      res.status(500).json({ message: "Failed to export JSON" });
+    }
+  });
+
+  // ===== IMPORT =====
+
+  const importLineSchema = z.object({
+    text: z.string(),
+    position: z.number(),
+    startMs: z.number().nullable(),
+    endMs: z.number().nullable(),
+    needsReview: z.boolean().default(false),
+  });
+
+  const importSectionSchema = z.object({
+    title: z.string(),
+    position: z.number(),
+    startMs: z.number().nullable(),
+    endMs: z.number().nullable(),
+    lines: z.array(importLineSchema),
+  });
+
+  const importProjectSchema = z.object({
+    formatVersion: z.literal("1.0"),
+    exportedAt: z.string().optional(),
+    project: z.object({
+      title: z.string().min(1),
+      audioFilename: z.string().min(1),
+      audioDurationMs: z.number().nullable().optional(),
+    }),
+    sections: z.array(importSectionSchema),
+  });
+
+  app.post("/api/projects/import", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const data = importProjectSchema.parse(req.body);
+
+      const sortedSections = [...data.sections].sort((a, b) => a.position - b.position);
+
+      const result = await db.transaction(async (tx) => {
+        const [project] = await tx
+          .insert(projects)
+          .values({
+            userId,
+            title: data.project.title,
+            audioFilename: data.project.audioFilename,
+            audioStorageKey: null,
+            audioDurationMs: data.project.audioDurationMs ?? null,
+          })
+          .returning();
+
+        let sectionsCreated = 0;
+        let linesCreated = 0;
+        let globalLinePosition = 1;
+
+        for (let i = 0; i < sortedSections.length; i++) {
+          const sectionData = sortedSections[i];
+          const [section] = await tx
+            .insert(sectionsTable)
+            .values({
+              projectId: project.id,
+              title: sectionData.title,
+              position: i + 1,
+              startMs: sectionData.startMs,
+              endMs: sectionData.endMs,
+            })
+            .returning();
+          sectionsCreated++;
+
+          const sortedLines = [...sectionData.lines].sort((a, b) => a.position - b.position);
+          for (const lineData of sortedLines) {
+            await tx
+              .insert(linesTable)
+              .values({
+                projectId: project.id,
+                sectionId: section.id,
+                text: lineData.text,
+                position: globalLinePosition++,
+                startMs: lineData.startMs,
+                endMs: lineData.endMs,
+                needsReview: lineData.needsReview,
+              });
+            linesCreated++;
+          }
+        }
+
+        return { project, sectionsCreated, linesCreated };
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error importing project:", error);
+      res.status(500).json({ message: "Failed to import project" });
     }
   });
 
