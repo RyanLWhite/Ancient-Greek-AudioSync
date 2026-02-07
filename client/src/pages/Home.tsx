@@ -228,7 +228,7 @@ function ProjectsPage() {
     e.preventDefault();
     setTextDragOver(false);
     const file = e.dataTransfer.files[0];
-    if (file && (file.type === "text/plain" || file.name.endsWith(".txt"))) {
+    if (file && (file.type === "text/plain" || file.type === "text/markdown" || file.name.endsWith(".txt") || file.name.endsWith(".md"))) {
       setTextFile({ name: file.name, size: file.size, type: file.type, file });
     }
   };
@@ -381,7 +381,7 @@ function ProjectsPage() {
                     <input
                       ref={textInputRef}
                       type="file"
-                      accept=".txt,text/plain"
+                      accept=".txt,.md,text/plain,text/markdown"
                       className="hidden"
                       onChange={handleTextInputChange}
                     />
@@ -426,7 +426,7 @@ function ProjectsPage() {
                       >
                         <FileText className={`h-8 w-8 mx-auto mb-2 ${textDragOver ? "text-primary" : "text-muted-foreground"}`} />
                         <p className="text-sm text-muted-foreground">
-                          {textDragOver ? "Drop to upload" : "Drop text file here or click to browse"}
+                          {textDragOver ? "Drop to upload" : "Drop .txt or .md file here or click to browse"}
                         </p>
                         <p className="text-xs text-muted-foreground/70 mt-1">
                           Plain text with ## section markers
