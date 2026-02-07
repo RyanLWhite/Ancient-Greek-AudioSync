@@ -11,6 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
   DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,6 +27,7 @@ import {
   Check,
   X,
   LogOut,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { isUnauthorizedError } from "@/lib/auth-utils";
@@ -158,6 +160,7 @@ function ProjectsPage() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [textFile, setTextFile] = useState<DroppedFile | null>(null);
   const [audioFile, setAudioFile] = useState<DroppedFile | null>(null);
@@ -208,6 +211,32 @@ function ProjectsPage() {
         return;
       }
       toast.error(error.message || "Failed to create project");
+    },
+  });
+
+  const deleteProjectMutation = useMutation({
+    mutationFn: async (projectId: string) => {
+      const res = await fetch(`/api/projects/${projectId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.message || "Failed to delete project");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success("Project deleted successfully");
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
+        return;
+      }
+      toast.error(error.message || "Failed to delete project");
     },
   });
 
@@ -546,11 +575,12 @@ function ProjectsPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {projects.map((project) => (
-            <Link key={project.id} href={`/project/${project.id}`}>
-              <Card
-                data-testid={`card-project-${project.id}`}
-                className="p-5 hover:shadow-lg hover:border-primary/30 transition-all duration-200 cursor-pointer group"
-              >
+            <Card
+              key={project.id}
+              data-testid={`card-project-${project.id}`}
+              className="p-5 hover:shadow-lg hover:border-primary/30 transition-all duration-200 cursor-pointer group relative"
+            >
+              <Link href={`/project/${project.id}`}>
                 <div className="flex items-start justify-between mb-3">
                   <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
                     <Scroll className="h-5 w-5 text-primary" />
@@ -566,8 +596,10 @@ function ProjectsPage() {
                   <Music className="h-3 w-3" />
                   <span className="truncate">{project.audioFilename}</span>
                 </div>
+              </Link>
 
-                <div className="flex items-center gap-4 text-xs text-muted-foreground pt-3 border-t border-border">
+              <div className="flex items-center justify-between pt-3 border-t border-border">
+                <div className="flex items-center gap-4 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1">
                     <Clock className="h-3 w-3" />
                     {formatDuration(project.audioDurationMs)}
@@ -577,8 +609,22 @@ function ProjectsPage() {
                     {new Date(project.updatedAt).toLocaleDateString()}
                   </span>
                 </div>
-              </Card>
-            </Link>
+
+                <Button
+                  data-testid={`button-delete-project-${project.id}`}
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-all"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDeleteTarget(project);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </Card>
           ))}
 
           <Card
@@ -595,6 +641,40 @@ function ProjectsPage() {
           </Card>
         </div>
       </main>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="font-serif text-xl">Delete Project</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete "{deleteTarget?.title}"? This will permanently remove the project and all its timestamps. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              data-testid="button-cancel-delete"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              data-testid="button-confirm-delete"
+              variant="destructive"
+              disabled={deleteProjectMutation.isPending}
+              onClick={() => {
+                if (deleteTarget) {
+                  deleteProjectMutation.mutate(deleteTarget.id, {
+                    onSuccess: () => setDeleteTarget(null),
+                  });
+                }
+              }}
+            >
+              {deleteProjectMutation.isPending ? "Deleting..." : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
