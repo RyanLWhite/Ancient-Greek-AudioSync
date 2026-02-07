@@ -381,7 +381,7 @@ function ProjectsPage() {
                     <input
                       ref={textInputRef}
                       type="file"
-                      accept=".txt,.md,text/plain,text/markdown"
+                      accept=".txt,.md,text/plain,text/markdown,text/x-markdown"
                       className="hidden"
                       onChange={handleTextInputChange}
                     />
