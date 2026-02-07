@@ -57,6 +57,54 @@ interface Line {
   updatedAt: string;
 }
 
+function encodeWav(buffer: AudioBuffer): Blob {
+  const numChannels = buffer.numberOfChannels;
+  const sampleRate = buffer.sampleRate;
+  const length = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = length * blockAlign;
+  const headerSize = 44;
+  const arrayBuffer = new ArrayBuffer(headerSize + dataSize);
+  const view = new DataView(arrayBuffer);
+
+  const writeString = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bytesPerSample * 8, true);
+  writeString(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    channels.push(buffer.getChannelData(ch));
+  }
+
+  for (let i = 0; i < length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sample = Math.max(-1, Math.min(1, channels[ch][i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      offset += 2;
+    }
+  }
+
+  return new Blob([arrayBuffer], { type: "audio/wav" });
+}
+
 export default function Editor() {
   const params = useParams<{ projectId: string }>();
   const [, navigate] = useLocation();
@@ -76,6 +124,7 @@ export default function Editor() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [audioDuration, setAudioDuration] = useState(0);
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
+  const [isSlicingAudio, setIsSlicingAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   
   // Optimistic updates: local pending changes that haven't been saved yet
@@ -860,6 +909,78 @@ export default function Editor() {
     toast.success("Labeled text exported!");
   }, [params.projectId]);
 
+  const handleSliceAudio = useCallback(async () => {
+    if (!project?.audioStorageKey || !lines || lines.length === 0) return;
+
+    const timedLines = lines
+      .filter((l) => l.startMs != null && l.endMs != null && l.startMs < l.endMs)
+      .sort((a, b) => a.position - b.position);
+    if (timedLines.length === 0) {
+      toast.error("No lines have both start and end timestamps set. Mark timestamps on your lines first.");
+      return;
+    }
+
+    setIsSlicingAudio(true);
+    const toastId = toast.loading(`Slicing ${timedLines.length} audio segments...`);
+    let audioCtx: AudioContext | null = null;
+
+    try {
+      const audioResponse = await fetch(project.audioStorageKey, { credentials: "include" });
+      if (!audioResponse.ok) throw new Error("Failed to fetch audio file");
+      const arrayBuffer = await audioResponse.arrayBuffer();
+
+      audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const decodedAudio = await audioCtx.decodeAudioData(arrayBuffer);
+
+      const { default: JSZip } = await import("jszip");
+      const zip = new JSZip();
+
+      const sampleRate = decodedAudio.sampleRate;
+      const numChannels = decodedAudio.numberOfChannels;
+
+      for (let i = 0; i < timedLines.length; i++) {
+        const line = timedLines[i];
+        const startSample = Math.floor((line.startMs! / 1000) * sampleRate);
+        const endSample = Math.min(Math.floor((line.endMs! / 1000) * sampleRate), decodedAudio.length);
+        const segmentLength = endSample - startSample;
+
+        if (segmentLength <= 0) continue;
+
+        const segmentBuffer = audioCtx.createBuffer(numChannels, segmentLength, sampleRate);
+        for (let ch = 0; ch < numChannels; ch++) {
+          const sourceData = decodedAudio.getChannelData(ch);
+          const targetData = segmentBuffer.getChannelData(ch);
+          for (let s = 0; s < segmentLength; s++) {
+            targetData[s] = sourceData[startSample + s];
+          }
+        }
+
+        const wavBlob = encodeWav(segmentBuffer);
+        const lineText = line.text.slice(0, 40).replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF ]/g, "").trim() || `line_${line.position}`;
+        const filename = `${String(line.position).padStart(3, "0")}_${lineText}.wav`;
+        zip.file(filename, wavBlob);
+      }
+
+      const zipBlob = await zip.generateAsync({ type: "blob" });
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.title.replace(/[^a-z0-9]/gi, "_")}_segments.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast.success(`${timedLines.length} audio segments exported!`, { id: toastId });
+    } catch (error: any) {
+      console.error("Slice audio error:", error);
+      toast.error(error.message || "Failed to slice audio segments", { id: toastId });
+    } finally {
+      if (audioCtx) audioCtx.close();
+      setIsSlicingAudio(false);
+    }
+  }, [project, lines]);
+
   const handleAudioUpload = useCallback(async (file: File) => {
     if (!params.projectId) return;
     
@@ -983,9 +1104,11 @@ export default function Editor() {
         hasUnsavedChanges={hasUnsavedChanges}
         showNeedsReviewOnly={showNeedsReviewOnly}
         isUploadingAudio={isUploadingAudio}
+        isSlicingAudio={isSlicingAudio}
         onToggleFilter={() => setShowNeedsReviewOnly((prev) => !prev)}
         onExport={handleExport}
         onExportText={handleExportText}
+        onSliceAudio={handleSliceAudio}
         onAudioUpload={handleAudioUpload}
       />
 

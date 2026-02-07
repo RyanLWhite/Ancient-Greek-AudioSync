@@ -41,9 +41,11 @@ interface ProjectHeaderProps {
   hasUnsavedChanges: boolean;
   showNeedsReviewOnly: boolean;
   isUploadingAudio?: boolean;
+  isSlicingAudio?: boolean;
   onToggleFilter: () => void;
   onExport: () => void;
   onExportText: () => void;
+  onSliceAudio: () => void;
   onAudioUpload?: (file: File) => void;
 }
 
@@ -52,9 +54,11 @@ export function ProjectHeader({
   hasUnsavedChanges,
   showNeedsReviewOnly,
   isUploadingAudio,
+  isSlicingAudio,
   onToggleFilter,
   onExport,
   onExportText,
+  onSliceAudio,
   onAudioUpload,
 }: ProjectHeaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -168,9 +172,9 @@ export function ProjectHeader({
               Export Labeled Text
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem data-testid="menu-slice-audio">
+            <DropdownMenuItem data-testid="menu-slice-audio" onClick={onSliceAudio} disabled={isSlicingAudio || !project.audioStorageKey}>
               <Music className="h-4 w-4 mr-2" />
-              Slice Audio Segments
+              {isSlicingAudio ? "Slicing..." : "Slice Audio Segments"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
