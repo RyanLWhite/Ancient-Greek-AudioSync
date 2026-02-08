@@ -406,7 +406,9 @@ export async function registerRoutes(
       }
 
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      res.setHeader("Content-Disposition", `attachment; filename="${project.title.replace(/[^a-z0-9]/gi, "_")}_labeled.txt"`);
+      const textFilename = `${project.title.replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF_\- ]/g, "_")}_labeled.txt`;
+      const textFilenameEncoded = encodeURIComponent(textFilename);
+      res.setHeader("Content-Disposition", `attachment; filename="${textFilename.replace(/[^\x20-\x7E]/g, "_")}"; filename*=UTF-8''${textFilenameEncoded}`);
       res.send(text);
     } catch (error) {
       console.error("Error exporting labeled text:", error);
@@ -472,7 +474,9 @@ export async function registerRoutes(
       }
 
       res.setHeader("Content-Type", "text/yaml");
-      res.setHeader("Content-Disposition", `attachment; filename="${project.title.replace(/[^a-z0-9]/gi, "_")}_manifest.yaml"`);
+      const yamlFilename = `${project.title.replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF_\- ]/g, "_")}_manifest.yaml`;
+      const yamlFilenameEncoded = encodeURIComponent(yamlFilename);
+      res.setHeader("Content-Disposition", `attachment; filename="${yamlFilename.replace(/[^\x20-\x7E]/g, "_")}"; filename*=UTF-8''${yamlFilenameEncoded}`);
       res.send(yaml);
     } catch (error) {
       console.error("Error exporting YAML:", error);
@@ -551,9 +555,10 @@ export async function registerRoutes(
         exportData.audio = audioData;
       }
 
-      const sanitizedTitle = project.title.replace(/[^a-z0-9]/gi, "_");
+      const sanitizedTitle = project.title.replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF_\- ]/g, "_");
       res.setHeader("Content-Type", "application/json");
-      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedTitle}.logion.json"`);
+      const jsonFilenameEncoded = encodeURIComponent(`${sanitizedTitle}.logion.json`);
+      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedTitle.replace(/[^\x20-\x7E]/g, "_")}.logion.json"; filename*=UTF-8''${jsonFilenameEncoded}`);
       res.send(JSON.stringify(exportData, null, 2));
     } catch (error) {
       console.error("Error exporting JSON:", error);

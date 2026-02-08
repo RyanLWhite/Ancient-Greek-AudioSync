@@ -972,7 +972,7 @@ export default function Editor() {
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${project.title.replace(/[^a-z0-9]/gi, "_")}_segments.zip`;
+      a.download = `${project.title.replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF_\- ]/g, "_")}_segments.zip`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
