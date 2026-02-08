@@ -2,7 +2,7 @@
 
 ## Overview
 
-Logion is a web application for creating precise timestamps for Ancient Greek audio recordings. It enables scholars and students to map audio timelines to editable text with a two-level hierarchy: Sections (logical paragraph/speech chunks) and Lines (sentence-level segments). The tool supports synchronized playback, timestamp editing via hotkeys, and export functionality for TTS training data generation. Projects can be imported and exported via a portable `.logion.json` interchange format.
+Logion is a web application for creating precise timestamps for Ancient Greek audio recordings. It enables scholars and students to map audio timelines to editable text with a three-level hierarchy: Sections (logical paragraph/speech chunks), optional Subsections (groupings within sections), and Lines (sentence-level segments). The tool supports synchronized playback, timestamp editing via hotkeys, and export functionality for TTS training data generation. Projects can be imported and exported via a portable `.logion.json` interchange format. Features include full section management (create with bulk text paste, rename, delete), subsection splitting, automatic line renumbering, and audio export for sections/subsections.
 
 ## User Preferences
 
@@ -27,14 +27,15 @@ Preferred communication style: Simple, everyday language.
 
 ### Data Storage
 - **Database**: PostgreSQL with Drizzle ORM
-- **Schema**: Three main tables - projects, sections, and lines with hierarchical relationships
+- **Schema**: Four main tables - projects, sections, subsections, and lines with hierarchical relationships
 - **Object Storage**: Google Cloud Storage integration for audio file uploads via Replit's sidecar service
 - **Migrations**: Drizzle Kit for schema migrations stored in `/migrations`
 
 ### Key Data Models
 - **Projects**: Container for one audio file with metadata (title, duration, storage key)
 - **Sections**: Hierarchical text chunks with start/end timestamps and position ordering
-- **Lines**: Individual timestamped segments within sections, supporting review flags
+- **Subsections**: Optional groupings within sections, with timestamps and position ordering
+- **Lines**: Individual timestamped segments within sections (optionally within subsections), supporting review flags
 
 ### Authentication Flow
 - Replit OIDC authentication with automatic user provisioning
