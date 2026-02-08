@@ -64,7 +64,7 @@ interface LineEditorProps {
   onLineDelete: (lineId: string) => void;
   onLineInsert: (afterLineId: string) => void;
   onSectionAddLines: (sectionId: string, texts: string[]) => void;
-  onSplitSection?: (sectionId: string, splitAfterLineId: string, firstTitle: string, secondTitle: string) => void;
+  onCreateSubsection?: (sectionId: string, startLineId: string, endLinePosition: number, title: string) => void;
   onSubsectionRename?: (subsectionId: string, newTitle: string) => void;
   onSubsectionDelete?: (subsectionId: string) => void;
   onSubsectionTimestampChange?: (subsectionId: string, field: "startMs" | "endMs", value: number | null) => void;
@@ -84,7 +84,7 @@ export function LineEditor({
   onLineDelete,
   onLineInsert,
   onSectionAddLines,
-  onSplitSection,
+  onCreateSubsection,
   onSubsectionRename,
   onSubsectionDelete,
   onSubsectionTimestampChange,
@@ -94,9 +94,9 @@ export function LineEditor({
   const [editText, setEditText] = useState("");
   const [showAddLinesDialog, setShowAddLinesDialog] = useState(false);
   const [addLinesText, setAddLinesText] = useState("");
-  const [showSplitDialog, setShowSplitDialog] = useState<string | null>(null);
-  const [splitFirstTitle, setSplitFirstTitle] = useState("");
-  const [splitSecondTitle, setSplitSecondTitle] = useState("");
+  const [showSubsectionDialog, setShowSubsectionDialog] = useState<string | null>(null);
+  const [subsectionTitle, setSubsectionTitle] = useState("");
+  const [subsectionEndLine, setSubsectionEndLine] = useState("");
   const [collapsedSubsections, setCollapsedSubsections] = useState<Set<string>>(new Set());
   const [editingSubsectionId, setEditingSubsectionId] = useState<string | null>(null);
   const [editSubsectionTitle, setEditSubsectionTitle] = useState("");
@@ -134,13 +134,15 @@ export function LineEditor({
     setAddLinesText("");
   };
 
-  const handleSplitSubmit = () => {
-    if (!activeSectionId || !showSplitDialog || !onSplitSection) return;
-    if (!splitFirstTitle.trim() || !splitSecondTitle.trim()) return;
-    onSplitSection(activeSectionId, showSplitDialog, splitFirstTitle.trim(), splitSecondTitle.trim());
-    setShowSplitDialog(null);
-    setSplitFirstTitle("");
-    setSplitSecondTitle("");
+  const handleCreateSubsectionSubmit = () => {
+    if (!activeSectionId || !showSubsectionDialog || !onCreateSubsection) return;
+    if (!subsectionTitle.trim()) return;
+    const endPos = parseInt(subsectionEndLine, 10);
+    if (isNaN(endPos) || endPos <= 0) return;
+    onCreateSubsection(activeSectionId, showSubsectionDialog, endPos, subsectionTitle.trim());
+    setShowSubsectionDialog(null);
+    setSubsectionTitle("");
+    setSubsectionEndLine("");
   };
 
   const toggleSubsection = (subsectionId: string) => {
@@ -318,25 +320,25 @@ export function LineEditor({
                 <TooltipContent>Edit text</TooltipContent>
               </Tooltip>
 
-              {onSplitSection && (
+              {onCreateSubsection && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
-                      data-testid={`button-split-at-${line.id}`}
+                      data-testid={`button-create-subsection-${line.id}`}
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setShowSplitDialog(line.id);
-                        setSplitFirstTitle("");
-                        setSplitSecondTitle("");
+                        setShowSubsectionDialog(line.id);
+                        setSubsectionTitle("");
+                        setSubsectionEndLine(String(line.position));
                       }}
                     >
                       <Scissors className="h-3 w-3" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Split into subsections here</TooltipContent>
+                  <TooltipContent>Create subsection starting here</TooltipContent>
                 </Tooltip>
               )}
 
@@ -602,47 +604,66 @@ export function LineEditor({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={showSplitDialog !== null} onOpenChange={() => setShowSplitDialog(null)}>
+      <Dialog open={showSubsectionDialog !== null} onOpenChange={() => setShowSubsectionDialog(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Split Into Subsections</DialogTitle>
+            <DialogTitle>Create Subsection</DialogTitle>
             <DialogDescription>
-              This will create two subsections at this split point. Lines above (and including the selected line) go into the first subsection, lines below go into the second.
+              {(() => {
+                const startLine = filteredLines.find((l) => l.id === showSubsectionDialog);
+                return startLine
+                  ? `Starting from line ${startLine.position}. Enter the end line number and a name for this subsection.`
+                  : "Enter the end line number and a name for this subsection.";
+              })()}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div>
-              <label className="text-sm font-medium text-foreground">First Subsection Title</label>
+              <label className="text-sm font-medium text-foreground">Subsection Name</label>
               <input
-                data-testid="input-split-first-title"
+                data-testid="input-subsection-name"
                 type="text"
-                value={splitFirstTitle}
-                onChange={(e) => setSplitFirstTitle(e.target.value)}
-                placeholder="e.g., Part A"
+                value={subsectionTitle}
+                onChange={(e) => setSubsectionTitle(e.target.value)}
+                placeholder="e.g., Invocation to the Muse"
                 className="w-full mt-1 p-2 bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
                 autoFocus
               />
             </div>
             <div>
-              <label className="text-sm font-medium text-foreground">Second Subsection Title</label>
+              <label className="text-sm font-medium text-foreground">End Line Number</label>
               <input
-                data-testid="input-split-second-title"
-                type="text"
-                value={splitSecondTitle}
-                onChange={(e) => setSplitSecondTitle(e.target.value)}
-                placeholder="e.g., Part B"
+                data-testid="input-subsection-end-line"
+                type="number"
+                value={subsectionEndLine}
+                onChange={(e) => setSubsectionEndLine(e.target.value)}
+                min={(() => {
+                  const startLine = filteredLines.find((l) => l.id === showSubsectionDialog);
+                  return startLine ? startLine.position : 1;
+                })()}
+                max={filteredLines.length > 0 ? filteredLines[filteredLines.length - 1].position : undefined}
                 className="w-full mt-1 p-2 bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
               />
+              <p className="text-xs text-muted-foreground mt-1">
+                {(() => {
+                  const startLine = filteredLines.find((l) => l.id === showSubsectionDialog);
+                  const endPos = parseInt(subsectionEndLine, 10);
+                  if (startLine && !isNaN(endPos) && endPos >= startLine.position) {
+                    return `${endPos - startLine.position + 1} lines will be included (lines ${startLine.position}\u2013${endPos})`;
+                  }
+                  return "Enter a valid line number";
+                })()}
+              </p>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowSplitDialog(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setShowSubsectionDialog(null)}>Cancel</Button>
             <Button
-              data-testid="button-confirm-split"
-              onClick={handleSplitSubmit}
-              disabled={!splitFirstTitle.trim() || !splitSecondTitle.trim()}
+              data-testid="button-confirm-create-subsection"
+              onClick={handleCreateSubsectionSubmit}
+              disabled={!subsectionTitle.trim() || !subsectionEndLine || parseInt(subsectionEndLine, 10) <= 0}
             >
-              Split
+              Create Subsection
             </Button>
           </DialogFooter>
         </DialogContent>

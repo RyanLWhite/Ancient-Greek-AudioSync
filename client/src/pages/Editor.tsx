@@ -698,15 +698,15 @@ export default function Editor() {
     },
   });
 
-  const splitSectionMutation = useMutation({
-    mutationFn: async ({ sectionId, splitAfterLineId, firstTitle, secondTitle }: {
-      sectionId: string; splitAfterLineId: string; firstTitle: string; secondTitle: string;
+  const createSubsectionMutation = useMutation({
+    mutationFn: async ({ sectionId, startLineId, endLinePosition, title }: {
+      sectionId: string; startLineId: string; endLinePosition: number; title: string;
     }) => {
-      const res = await fetch(`/api/sections/${sectionId}/split`, {
+      const res = await fetch(`/api/sections/${sectionId}/create-subsection`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ splitAfterLineId, firstTitle, secondTitle }),
+        body: JSON.stringify({ startLineId, endLinePosition, title }),
       });
       if (!res.ok) {
         throw new Error(await res.text());
@@ -716,7 +716,7 @@ export default function Editor() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["subsections", params.projectId] });
       queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
-      toast.success("Section split into subsections");
+      toast.success("Subsection created");
     },
     onError: (error: any) => {
       if (isUnauthorizedError(error)) {
@@ -724,7 +724,7 @@ export default function Editor() {
         setTimeout(() => { window.location.href = "/api/login"; }, 500);
         return;
       }
-      toast.error("Failed to split section");
+      toast.error("Failed to create subsection");
     },
   });
 
@@ -885,11 +885,11 @@ export default function Editor() {
     [deleteSectionMutation]
   );
 
-  const handleSplitSection = useCallback(
-    (sectionId: string, splitAfterLineId: string, firstTitle: string, secondTitle: string) => {
-      splitSectionMutation.mutate({ sectionId, splitAfterLineId, firstTitle, secondTitle });
+  const handleCreateSubsection = useCallback(
+    (sectionId: string, startLineId: string, endLinePosition: number, title: string) => {
+      createSubsectionMutation.mutate({ sectionId, startLineId, endLinePosition, title });
     },
-    [splitSectionMutation]
+    [createSubsectionMutation]
   );
 
   const handleSubsectionRename = useCallback(
@@ -1384,7 +1384,7 @@ export default function Editor() {
                 onLineDelete={handleLineDelete}
                 onLineInsert={handleLineInsert}
                 onSectionAddLines={handleSectionAddLines}
-                onSplitSection={handleSplitSection}
+                onCreateSubsection={handleCreateSubsection}
                 onSubsectionRename={handleSubsectionRename}
                 onSubsectionDelete={handleSubsectionDelete}
                 onSubsectionTimestampChange={handleSubsectionTimestampChange}
@@ -1553,7 +1553,7 @@ export default function Editor() {
                 onLineDelete={handleLineDelete}
                 onLineInsert={handleLineInsert}
                 onSectionAddLines={handleSectionAddLines}
-                onSplitSection={handleSplitSection}
+                onCreateSubsection={handleCreateSubsection}
                 onSubsectionRename={handleSubsectionRename}
                 onSubsectionDelete={handleSubsectionDelete}
                 onSubsectionTimestampChange={handleSubsectionTimestampChange}

@@ -441,7 +441,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/sections/:sectionId/split", isAuthenticated, async (req: any, res) => {
+  app.post("/api/sections/:sectionId/create-subsection", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       
@@ -456,57 +456,49 @@ export async function registerRoutes(
       }
 
       const schema = z.object({
-        splitAfterLineId: z.string(),
-        firstTitle: z.string().min(1),
-        secondTitle: z.string().min(1),
+        startLineId: z.string(),
+        endLinePosition: z.number().int().positive(),
+        title: z.string().min(1),
       });
 
-      const { splitAfterLineId, firstTitle, secondTitle } = schema.parse(req.body);
+      const { startLineId, endLinePosition, title } = schema.parse(req.body);
 
       const sectionLines = await storage.getLinesBySection(req.params.sectionId);
-      const splitIndex = sectionLines.findIndex((l) => l.id === splitAfterLineId);
-      if (splitIndex === -1) {
-        return res.status(400).json({ message: "Split line not found in this section" });
+      const startIndex = sectionLines.findIndex((l) => l.id === startLineId);
+      if (startIndex === -1) {
+        return res.status(400).json({ message: "Start line not found in this section" });
       }
 
-      const firstGroupLines = sectionLines.slice(0, splitIndex + 1);
-      const secondGroupLines = sectionLines.slice(splitIndex + 1);
-
-      if (secondGroupLines.length === 0) {
-        return res.status(400).json({ message: "Cannot split after the last line" });
+      const endIndex = sectionLines.findIndex((l) => l.position === endLinePosition);
+      if (endIndex === -1) {
+        return res.status(400).json({ message: `Line ${endLinePosition} not found in this section` });
       }
+
+      if (endIndex < startIndex) {
+        return res.status(400).json({ message: "End line must be at or after the start line" });
+      }
+
+      const subsectionLines = sectionLines.slice(startIndex, endIndex + 1);
 
       const existingSubs = await storage.getSubsectionsBySection(req.params.sectionId);
       const maxPos = existingSubs.length > 0
         ? Math.max(...existingSubs.map((s) => s.position))
         : 0;
 
-      const sub1 = await storage.createSubsection({
+      const subsection = await storage.createSubsection({
         sectionId: req.params.sectionId,
         projectId: section.projectId,
-        title: firstTitle,
-        startMs: firstGroupLines[0]?.startMs ?? null,
-        endMs: firstGroupLines[firstGroupLines.length - 1]?.endMs ?? null,
+        title,
+        startMs: subsectionLines[0]?.startMs ?? null,
+        endMs: subsectionLines[subsectionLines.length - 1]?.endMs ?? null,
         position: maxPos + 1,
       });
 
-      const sub2 = await storage.createSubsection({
-        sectionId: req.params.sectionId,
-        projectId: section.projectId,
-        title: secondTitle,
-        startMs: secondGroupLines[0]?.startMs ?? null,
-        endMs: secondGroupLines[secondGroupLines.length - 1]?.endMs ?? null,
-        position: maxPos + 2,
-      });
-
-      for (const line of firstGroupLines) {
-        await storage.updateLine(line.id, { subsectionId: sub1.id });
-      }
-      for (const line of secondGroupLines) {
-        await storage.updateLine(line.id, { subsectionId: sub2.id });
+      for (const line of subsectionLines) {
+        await storage.updateLine(line.id, { subsectionId: subsection.id });
       }
 
-      res.json({ subsections: [sub1, sub2] });
+      res.json({ subsection });
     } catch (error: any) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: fromZodError(error).message });
