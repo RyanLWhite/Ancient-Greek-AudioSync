@@ -173,20 +173,38 @@ export function LineEditor({
       return [{ type: "lines" as const, lines: filteredLines }];
     }
 
+    const subMap = new Map<string, Subsection>();
+    for (const sub of sectionSubsections) {
+      subMap.set(sub.id, sub);
+    }
+
     const groups: Array<
       | { type: "unassigned"; lines: Line[] }
       | { type: "subsection"; subsection: Subsection; lines: Line[] }
     > = [];
 
-    const unassigned = filteredLines.filter((l) => !l.subsectionId);
-    if (unassigned.length > 0) {
-      groups.push({ type: "unassigned", lines: unassigned });
-    }
+    let currentSubId: string | null = null;
+    let currentLines: Line[] = [];
 
-    for (const sub of sectionSubsections) {
-      const subLines = filteredLines.filter((l) => l.subsectionId === sub.id);
-      groups.push({ type: "subsection", subsection: sub, lines: subLines });
+    const flushGroup = () => {
+      if (currentLines.length === 0) return;
+      if (currentSubId && subMap.has(currentSubId)) {
+        groups.push({ type: "subsection", subsection: subMap.get(currentSubId)!, lines: currentLines });
+      } else {
+        groups.push({ type: "unassigned", lines: currentLines });
+      }
+      currentLines = [];
+    };
+
+    for (const line of filteredLines) {
+      const lineSubId = line.subsectionId || null;
+      if (lineSubId !== currentSubId) {
+        flushGroup();
+        currentSubId = lineSubId;
+      }
+      currentLines.push(line);
     }
+    flushGroup();
 
     return groups;
   }, [filteredLines, hasSubsections, sectionSubsections]);
