@@ -2,14 +2,13 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { db } from "./db";
-import { projects, sections as sectionsTable, lines as linesTable } from "@shared/schema";
+import { projects, sections as sectionsTable, subsections as subsectionsTable, lines as linesTable } from "@shared/schema";
 import { isAuthenticated } from "./replit_integrations/auth";
-import { insertProjectSchema, insertSectionSchema, insertLineSchema } from "@shared/schema";
+import { insertProjectSchema, insertSectionSchema, insertSubsectionSchema, insertLineSchema } from "@shared/schema";
 import { z } from "zod";
 import { fromZodError } from "zod-validation-error";
 import { ObjectStorageService } from "./replit_integrations/object_storage/objectStorage";
 
-// Helper to parse text file and extract sections/lines
 function parseTextFile(content: string): { sections: Array<{ title: string; lines: string[] }> } {
   const rawLines = content.split('\n');
   const sections: Array<{ title: string; lines: string[] }> = [];
@@ -18,22 +17,17 @@ function parseTextFile(content: string): { sections: Array<{ title: string; line
   for (const line of rawLines) {
     const trimmedLine = line.trim();
     
-    // Check if line is a section marker (starts with ##)
     if (trimmedLine.startsWith('##')) {
-      // Save previous section if exists
       if (currentSection && currentSection.lines.length > 0) {
         sections.push(currentSection);
       }
-      // Start new section
       currentSection = {
         title: trimmedLine,
         lines: []
       };
     } else if (trimmedLine.length > 0 && currentSection) {
-      // Add non-empty line to current section
       currentSection.lines.push(trimmedLine);
     } else if (trimmedLine.length > 0 && !currentSection) {
-      // If we have text before any section marker, create a default section
       currentSection = {
         title: '## Text',
         lines: [trimmedLine]
@@ -41,7 +35,6 @@ function parseTextFile(content: string): { sections: Array<{ title: string; line
     }
   }
 
-  // Add the last section
   if (currentSection && currentSection.lines.length > 0) {
     sections.push(currentSection);
   }
@@ -56,7 +49,6 @@ export async function registerRoutes(
   
   // ===== PROJECTS =====
   
-  // Create project with text parsing
   app.post("/api/projects", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -70,10 +62,8 @@ export async function registerRoutes(
 
       const { title, audioFilename, audioStorageKey, textContent } = createSchema.parse(req.body);
 
-      // Parse text file
       const parsed = parseTextFile(textContent);
 
-      // Create project
       const project = await storage.createProject(userId, {
         title,
         audioFilename,
@@ -81,7 +71,6 @@ export async function registerRoutes(
         audioDurationMs: null,
       });
 
-      // Create sections and lines
       let globalLinePosition = 1;
       for (let i = 0; i < parsed.sections.length; i++) {
         const sectionData = parsed.sections[i];
@@ -93,7 +82,6 @@ export async function registerRoutes(
           position: i + 1,
         });
 
-        // Create lines for this section
         for (const lineText of sectionData.lines) {
           await storage.createLine({
             projectId: project.id,
@@ -117,7 +105,6 @@ export async function registerRoutes(
     }
   });
 
-  // List user's projects
   app.get("/api/projects", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -129,7 +116,6 @@ export async function registerRoutes(
     }
   });
 
-  // Get single project
   app.get("/api/projects/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -146,7 +132,6 @@ export async function registerRoutes(
     }
   });
 
-  // Update project
   app.patch("/api/projects/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -168,7 +153,6 @@ export async function registerRoutes(
     }
   });
 
-  // Delete project
   app.delete("/api/projects/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -187,12 +171,10 @@ export async function registerRoutes(
 
   // ===== SECTIONS =====
 
-  // Get sections for a project
   app.get("/api/projects/:projectId/sections", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       
-      // Verify project ownership
       const project = await storage.getProject(req.params.projectId, userId);
       if (!project) {
         return res.status(404).json({ message: "Project not found" });
@@ -206,7 +188,53 @@ export async function registerRoutes(
     }
   });
 
-  // Append lines to a section
+  app.post("/api/projects/:projectId/sections", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const schema = z.object({
+        title: z.string().min(1),
+        texts: z.array(z.string()).optional(),
+      });
+
+      const { title, texts } = schema.parse(req.body);
+
+      const existingSections = await storage.getSectionsByProject(req.params.projectId);
+      const maxPosition = existingSections.length > 0
+        ? Math.max(...existingSections.map((s) => s.position))
+        : 0;
+
+      const section = await storage.createSection({
+        projectId: req.params.projectId,
+        title,
+        startMs: null,
+        endMs: null,
+        position: maxPosition + 1,
+      });
+
+      let newLines: any[] = [];
+      if (texts && texts.length > 0) {
+        const nonEmptyTexts = texts.filter((t) => t.trim().length > 0);
+        if (nonEmptyTexts.length > 0) {
+          newLines = await storage.appendLinesToSection(section.id, nonEmptyTexts);
+        }
+      }
+
+      res.json({ section, linesCreated: newLines.length });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error creating section:", error);
+      res.status(500).json({ message: "Failed to create section" });
+    }
+  });
+
   app.post("/api/sections/:id/lines", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -217,13 +245,11 @@ export async function registerRoutes(
 
       const { texts } = schema.parse(req.body);
       
-      // Filter out empty lines
       const nonEmptyTexts = texts.filter((t) => t.trim().length > 0);
       if (nonEmptyTexts.length === 0) {
         return res.status(400).json({ message: "No non-empty lines provided" });
       }
 
-      // Verify section exists and user owns the project
       const section = await storage.getSection(req.params.id);
       if (!section) {
         return res.status(404).json({ message: "Section not found" });
@@ -246,7 +272,6 @@ export async function registerRoutes(
     }
   });
 
-  // Update section
   app.patch("/api/sections/:id", isAuthenticated, async (req: any, res) => {
     try {
       const updates = insertSectionSchema.partial().parse(req.body);
@@ -266,14 +291,237 @@ export async function registerRoutes(
     }
   });
 
+  app.delete("/api/sections/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+
+      const section = await storage.getSection(req.params.id);
+      if (!section) {
+        return res.status(404).json({ message: "Section not found" });
+      }
+
+      const project = await storage.getProject(section.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const deleted = await storage.deleteSection(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Section not found" });
+      }
+
+      await storage.renumberProjectLines(section.projectId);
+
+      const remainingSections = await storage.getSectionsByProject(section.projectId);
+      for (let i = 0; i < remainingSections.length; i++) {
+        if (remainingSections[i].position !== i + 1) {
+          await storage.updateSection(remainingSections[i].id, { position: i + 1 });
+        }
+      }
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting section:", error);
+      res.status(500).json({ message: "Failed to delete section" });
+    }
+  });
+
+  // ===== SUBSECTIONS =====
+
+  app.get("/api/projects/:projectId/subsections", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const subs = await storage.getSubsectionsByProject(req.params.projectId);
+      res.json(subs);
+    } catch (error) {
+      console.error("Error fetching subsections:", error);
+      res.status(500).json({ message: "Failed to fetch subsections" });
+    }
+  });
+
+  app.post("/api/sections/:sectionId/subsections", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const section = await storage.getSection(req.params.sectionId);
+      if (!section) {
+        return res.status(404).json({ message: "Section not found" });
+      }
+
+      const project = await storage.getProject(section.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const schema = z.object({
+        title: z.string().min(1),
+        lineIds: z.array(z.string()).optional(),
+      });
+
+      const { title, lineIds } = schema.parse(req.body);
+
+      const existingSubs = await storage.getSubsectionsBySection(req.params.sectionId);
+      const maxPosition = existingSubs.length > 0
+        ? Math.max(...existingSubs.map((s) => s.position))
+        : 0;
+
+      const subsection = await storage.createSubsection({
+        sectionId: req.params.sectionId,
+        projectId: section.projectId,
+        title,
+        startMs: null,
+        endMs: null,
+        position: maxPosition + 1,
+      });
+
+      if (lineIds && lineIds.length > 0) {
+        for (const lineId of lineIds) {
+          await storage.updateLine(lineId, { subsectionId: subsection.id });
+        }
+      }
+
+      res.json(subsection);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error creating subsection:", error);
+      res.status(500).json({ message: "Failed to create subsection" });
+    }
+  });
+
+  app.patch("/api/subsections/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const updates = insertSubsectionSchema.partial().parse(req.body);
+      const updated = await storage.updateSubsection(req.params.id, updates);
+      
+      if (!updated) {
+        return res.status(404).json({ message: "Subsection not found" });
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error updating subsection:", error);
+      res.status(500).json({ message: "Failed to update subsection" });
+    }
+  });
+
+  app.delete("/api/subsections/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+
+      const subsection = await storage.getSubsection(req.params.id);
+      if (!subsection) {
+        return res.status(404).json({ message: "Subsection not found" });
+      }
+
+      const project = await storage.getProject(subsection.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const deleted = await storage.deleteSubsection(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Subsection not found" });
+      }
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting subsection:", error);
+      res.status(500).json({ message: "Failed to delete subsection" });
+    }
+  });
+
+  app.post("/api/sections/:sectionId/split", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const section = await storage.getSection(req.params.sectionId);
+      if (!section) {
+        return res.status(404).json({ message: "Section not found" });
+      }
+
+      const project = await storage.getProject(section.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const schema = z.object({
+        splitAfterLineId: z.string(),
+        firstTitle: z.string().min(1),
+        secondTitle: z.string().min(1),
+      });
+
+      const { splitAfterLineId, firstTitle, secondTitle } = schema.parse(req.body);
+
+      const sectionLines = await storage.getLinesBySection(req.params.sectionId);
+      const splitIndex = sectionLines.findIndex((l) => l.id === splitAfterLineId);
+      if (splitIndex === -1) {
+        return res.status(400).json({ message: "Split line not found in this section" });
+      }
+
+      const firstGroupLines = sectionLines.slice(0, splitIndex + 1);
+      const secondGroupLines = sectionLines.slice(splitIndex + 1);
+
+      if (secondGroupLines.length === 0) {
+        return res.status(400).json({ message: "Cannot split after the last line" });
+      }
+
+      const existingSubs = await storage.getSubsectionsBySection(req.params.sectionId);
+      const maxPos = existingSubs.length > 0
+        ? Math.max(...existingSubs.map((s) => s.position))
+        : 0;
+
+      const sub1 = await storage.createSubsection({
+        sectionId: req.params.sectionId,
+        projectId: section.projectId,
+        title: firstTitle,
+        startMs: firstGroupLines[0]?.startMs ?? null,
+        endMs: firstGroupLines[firstGroupLines.length - 1]?.endMs ?? null,
+        position: maxPos + 1,
+      });
+
+      const sub2 = await storage.createSubsection({
+        sectionId: req.params.sectionId,
+        projectId: section.projectId,
+        title: secondTitle,
+        startMs: secondGroupLines[0]?.startMs ?? null,
+        endMs: secondGroupLines[secondGroupLines.length - 1]?.endMs ?? null,
+        position: maxPos + 2,
+      });
+
+      for (const line of firstGroupLines) {
+        await storage.updateLine(line.id, { subsectionId: sub1.id });
+      }
+      for (const line of secondGroupLines) {
+        await storage.updateLine(line.id, { subsectionId: sub2.id });
+      }
+
+      res.json({ subsections: [sub1, sub2] });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error splitting section:", error);
+      res.status(500).json({ message: "Failed to split section" });
+    }
+  });
+
   // ===== LINES =====
 
-  // Get lines for a project
   app.get("/api/projects/:projectId/lines", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       
-      // Verify project ownership
       const project = await storage.getProject(req.params.projectId, userId);
       if (!project) {
         return res.status(404).json({ message: "Project not found" });
@@ -287,7 +535,6 @@ export async function registerRoutes(
     }
   });
 
-  // Update line
   app.patch("/api/lines/:id", isAuthenticated, async (req: any, res) => {
     try {
       const updates = insertLineSchema.partial().parse(req.body);
@@ -307,14 +554,21 @@ export async function registerRoutes(
     }
   });
 
-  // Delete line
   app.delete("/api/lines/:id", isAuthenticated, async (req: any, res) => {
     try {
+      const line = await storage.getLine(req.params.id);
+      if (!line) {
+        return res.status(404).json({ message: "Line not found" });
+      }
+
+      const projectId = line.projectId;
       const deleted = await storage.deleteLine(req.params.id);
       
       if (!deleted) {
         return res.status(404).json({ message: "Line not found" });
       }
+
+      await storage.renumberProjectLines(projectId);
 
       res.json({ success: true });
     } catch (error) {
@@ -323,7 +577,6 @@ export async function registerRoutes(
     }
   });
 
-  // Insert new line after an existing line
   app.post("/api/lines/:id/insert-after", isAuthenticated, async (req: any, res) => {
     try {
       const schema = z.object({
@@ -346,7 +599,6 @@ export async function registerRoutes(
     }
   });
 
-  // Bulk update line positions (for reordering after delete)
   app.post("/api/lines/reorder", isAuthenticated, async (req: any, res) => {
     try {
       const schema = z.object({
@@ -369,14 +621,29 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/projects/:projectId/renumber", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      const project = await storage.getProject(req.params.projectId, userId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      await storage.renumberProjectLines(req.params.projectId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error renumbering lines:", error);
+      res.status(500).json({ message: "Failed to renumber lines" });
+    }
+  });
+
   // ===== EXPORT =====
 
-  // Export project as labeled text file
   app.get("/api/projects/:projectId/export/text", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       
-      // Verify project ownership
       const project = await storage.getProject(req.params.projectId, userId);
       if (!project) {
         return res.status(404).json({ message: "Project not found" });
@@ -385,19 +652,15 @@ export async function registerRoutes(
       const sections = await storage.getSectionsByProject(req.params.projectId);
       const lines = await storage.getLinesByProject(req.params.projectId);
 
-      // Ensure sections and lines are sorted by position
       const sortedSections = [...sections].sort((a, b) => a.position - b.position);
       const sortedLines = [...lines].sort((a, b) => a.position - b.position);
 
-      // Build labeled text content
       let text = `# ${project.title}\n`;
       text += `# Generated: ${new Date().toISOString()}\n\n`;
 
       for (const section of sortedSections) {
-        // Add section header
         text += `${section.title}\n\n`;
         
-        // Add lines in this section (already sorted by position)
         const sectionLines = sortedLines.filter((l) => l.sectionId === section.id);
         for (const line of sectionLines) {
           text += `[line: ${line.id}] ${line.text}\n`;
@@ -416,12 +679,10 @@ export async function registerRoutes(
     }
   });
 
-  // Export project as YAML manifest
   app.get("/api/projects/:projectId/export/yaml", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       
-      // Verify project ownership
       const project = await storage.getProject(req.params.projectId, userId);
       if (!project) {
         return res.status(404).json({ message: "Project not found" });
@@ -430,7 +691,6 @@ export async function registerRoutes(
       const sections = await storage.getSectionsByProject(req.params.projectId);
       const lines = await storage.getLinesByProject(req.params.projectId);
 
-      // Build YAML structure
       const formatTimestamp = (ms: number | null): string | null => {
         if (ms === null) return null;
         const totalSeconds = ms / 1000;
@@ -484,7 +744,6 @@ export async function registerRoutes(
     }
   });
 
-  // Export project as JSON interchange format
   app.get("/api/projects/:projectId/export/json", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
@@ -495,6 +754,7 @@ export async function registerRoutes(
       }
 
       const sections = await storage.getSectionsByProject(req.params.projectId);
+      const allSubsections = await storage.getSubsectionsByProject(req.params.projectId);
       const lines = await storage.getLinesByProject(req.params.projectId);
 
       const sortedSections = [...sections].sort((a, b) => a.position - b.position);
@@ -534,21 +794,34 @@ export async function registerRoutes(
           audioFilename: project.audioFilename,
           audioDurationMs: project.audioDurationMs ?? null,
         },
-        sections: sortedSections.map((section) => ({
-          title: section.title,
-          position: section.position,
-          startMs: section.startMs ?? null,
-          endMs: section.endMs ?? null,
-          lines: sortedLines
-            .filter((l) => l.sectionId === section.id)
-            .map((line) => ({
-              text: line.text,
-              position: line.position,
-              startMs: line.startMs ?? null,
-              endMs: line.endMs ?? null,
-              needsReview: line.needsReview,
+        sections: sortedSections.map((section) => {
+          const sectionSubs = allSubsections
+            .filter((s) => s.sectionId === section.id)
+            .sort((a, b) => a.position - b.position);
+          
+          return {
+            title: section.title,
+            position: section.position,
+            startMs: section.startMs ?? null,
+            endMs: section.endMs ?? null,
+            subsections: sectionSubs.map((sub) => ({
+              title: sub.title,
+              position: sub.position,
+              startMs: sub.startMs ?? null,
+              endMs: sub.endMs ?? null,
             })),
-        })),
+            lines: sortedLines
+              .filter((l) => l.sectionId === section.id)
+              .map((line) => ({
+                text: line.text,
+                position: line.position,
+                startMs: line.startMs ?? null,
+                endMs: line.endMs ?? null,
+                needsReview: line.needsReview,
+                subsectionId: line.subsectionId ?? null,
+              })),
+          };
+        }),
       };
 
       if (audioData) {
@@ -638,45 +911,36 @@ export async function registerRoutes(
           })
           .returning();
 
-        let sectionsCreated = 0;
-        let linesCreated = 0;
-        let globalLinePosition = 1;
-
-        for (let i = 0; i < sortedSections.length; i++) {
-          const sectionData = sortedSections[i];
+        for (const sectionData of sortedSections) {
           const [section] = await tx
             .insert(sectionsTable)
             .values({
               projectId: project.id,
               title: sectionData.title,
-              position: i + 1,
               startMs: sectionData.startMs,
               endMs: sectionData.endMs,
+              position: sectionData.position,
             })
             .returning();
-          sectionsCreated++;
 
           const sortedLines = [...sectionData.lines].sort((a, b) => a.position - b.position);
           for (const lineData of sortedLines) {
-            await tx
-              .insert(linesTable)
-              .values({
-                projectId: project.id,
-                sectionId: section.id,
-                text: lineData.text,
-                position: globalLinePosition++,
-                startMs: lineData.startMs,
-                endMs: lineData.endMs,
-                needsReview: lineData.needsReview,
-              });
-            linesCreated++;
+            await tx.insert(linesTable).values({
+              projectId: project.id,
+              sectionId: section.id,
+              text: lineData.text,
+              startMs: lineData.startMs,
+              endMs: lineData.endMs,
+              position: lineData.position,
+              needsReview: lineData.needsReview,
+            });
           }
         }
 
-        return { project, sectionsCreated, linesCreated };
+        return project;
       });
 
-      res.json(result);
+      res.json({ project: result });
     } catch (error: any) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: fromZodError(error).message });

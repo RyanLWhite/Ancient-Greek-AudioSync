@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -20,11 +20,16 @@ import {
   X,
   Plus,
   Trash2,
+  Scissors,
+  ChevronDown,
+  ChevronRight,
+  Download,
 } from "lucide-react";
 
 interface Line {
   id: string;
   sectionId: string;
+  subsectionId: string | null;
   text: string;
   startMs: number | null;
   endMs: number | null;
@@ -37,9 +42,19 @@ interface Section {
   title: string;
 }
 
+interface Subsection {
+  id: string;
+  sectionId: string;
+  title: string;
+  startMs: number | null;
+  endMs: number | null;
+  position: number;
+}
+
 interface LineEditorProps {
   lines: Line[];
   sections: Section[];
+  subsections: Subsection[];
   activeLineId: string | null;
   activeSectionId: string | null;
   onLineSelect: (lineId: string) => void;
@@ -49,11 +64,17 @@ interface LineEditorProps {
   onLineDelete: (lineId: string) => void;
   onLineInsert: (afterLineId: string) => void;
   onSectionAddLines: (sectionId: string, texts: string[]) => void;
+  onSplitSection?: (sectionId: string, splitAfterLineId: string, firstTitle: string, secondTitle: string) => void;
+  onSubsectionRename?: (subsectionId: string, newTitle: string) => void;
+  onSubsectionDelete?: (subsectionId: string) => void;
+  onSubsectionTimestampChange?: (subsectionId: string, field: "startMs" | "endMs", value: number | null) => void;
+  onSubsectionExportAudio?: (subsectionId: string) => void;
 }
 
 export function LineEditor({
   lines,
   sections,
+  subsections,
   activeLineId,
   activeSectionId,
   onLineSelect,
@@ -63,11 +84,22 @@ export function LineEditor({
   onLineDelete,
   onLineInsert,
   onSectionAddLines,
+  onSplitSection,
+  onSubsectionRename,
+  onSubsectionDelete,
+  onSubsectionTimestampChange,
+  onSubsectionExportAudio,
 }: LineEditorProps) {
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [showAddLinesDialog, setShowAddLinesDialog] = useState(false);
   const [addLinesText, setAddLinesText] = useState("");
+  const [showSplitDialog, setShowSplitDialog] = useState<string | null>(null);
+  const [splitFirstTitle, setSplitFirstTitle] = useState("");
+  const [splitSecondTitle, setSplitSecondTitle] = useState("");
+  const [collapsedSubsections, setCollapsedSubsections] = useState<Set<string>>(new Set());
+  const [editingSubsectionId, setEditingSubsectionId] = useState<string | null>(null);
+  const [editSubsectionTitle, setEditSubsectionTitle] = useState("");
 
   const startEditing = (line: Line) => {
     setEditingLineId(line.id);
@@ -102,11 +134,253 @@ export function LineEditor({
     setAddLinesText("");
   };
 
+  const handleSplitSubmit = () => {
+    if (!activeSectionId || !showSplitDialog || !onSplitSection) return;
+    if (!splitFirstTitle.trim() || !splitSecondTitle.trim()) return;
+    onSplitSection(activeSectionId, showSplitDialog, splitFirstTitle.trim(), splitSecondTitle.trim());
+    setShowSplitDialog(null);
+    setSplitFirstTitle("");
+    setSplitSecondTitle("");
+  };
+
+  const toggleSubsection = (subsectionId: string) => {
+    setCollapsedSubsections((prev) => {
+      const next = new Set(prev);
+      if (next.has(subsectionId)) {
+        next.delete(subsectionId);
+      } else {
+        next.add(subsectionId);
+      }
+      return next;
+    });
+  };
+
   const filteredLines = activeSectionId
     ? lines.filter((l) => l.sectionId === activeSectionId)
     : lines;
 
   const activeSection = sections.find((s) => s.id === activeSectionId);
+  const sectionSubsections = activeSectionId
+    ? subsections.filter((s) => s.sectionId === activeSectionId).sort((a, b) => a.position - b.position)
+    : [];
+
+  const hasSubsections = sectionSubsections.length > 0;
+
+  const groupedContent = useMemo(() => {
+    if (!hasSubsections) {
+      return [{ type: "lines" as const, lines: filteredLines }];
+    }
+
+    const groups: Array<
+      | { type: "unassigned"; lines: Line[] }
+      | { type: "subsection"; subsection: Subsection; lines: Line[] }
+    > = [];
+
+    const unassigned = filteredLines.filter((l) => !l.subsectionId);
+    if (unassigned.length > 0) {
+      groups.push({ type: "unassigned", lines: unassigned });
+    }
+
+    for (const sub of sectionSubsections) {
+      const subLines = filteredLines.filter((l) => l.subsectionId === sub.id);
+      groups.push({ type: "subsection", subsection: sub, lines: subLines });
+    }
+
+    return groups;
+  }, [filteredLines, hasSubsections, sectionSubsections]);
+
+  const renderLine = (line: Line) => {
+    const isActive = line.id === activeLineId;
+    const isEditing = line.id === editingLineId;
+    const hasTimestamps = line.startMs !== null && line.endMs !== null;
+
+    return (
+      <div
+        key={line.id}
+        data-testid={`line-item-${line.id}`}
+        onClick={() => !isEditing && onLineSelect(line.id)}
+        className={`group rounded-lg p-3 cursor-pointer transition-all duration-150 ${
+          isActive
+            ? "line-highlight"
+            : line.needsReview
+            ? "line-needs-review"
+            : "hover:bg-secondary/50"
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex-shrink-0 flex flex-col items-center gap-1 pt-0.5">
+            <span className="text-[10px] font-mono text-muted-foreground w-6 text-right">
+              {line.position}
+            </span>
+            {line.needsReview && (
+              <Tooltip>
+                <TooltipTrigger>
+                  <AlertTriangle className="h-3 w-3 text-destructive/70" />
+                </TooltipTrigger>
+                <TooltipContent>Needs review</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0">
+            {isEditing ? (
+              <div className="flex flex-col gap-2">
+                <textarea
+                  data-testid={`input-line-text-${line.id}`}
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                  className="w-full p-2 font-greek text-lg leading-relaxed bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring resize-none"
+                  rows={2}
+                  autoFocus
+                />
+                <div className="flex gap-2">
+                  <Button
+                    data-testid={`button-save-${line.id}`}
+                    size="sm"
+                    onClick={saveEdit}
+                    className="gap-1"
+                  >
+                    <Check className="h-3 w-3" /> Save
+                  </Button>
+                  <Button
+                    data-testid={`button-cancel-${line.id}`}
+                    size="sm"
+                    variant="ghost"
+                    onClick={cancelEdit}
+                    className="gap-1"
+                  >
+                    <X className="h-3 w-3" /> Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="font-greek text-base md:text-lg leading-relaxed text-foreground">
+                {line.text}
+              </p>
+            )}
+
+            {!isEditing && (
+              <div
+                className="flex items-center gap-2 mt-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <TimestampInput
+                  data-testid={`input-line-start-${line.id}`}
+                  valueMs={line.startMs}
+                  onChange={(value) => onLineTimestampChange(line.id, "startMs", value)}
+                />
+                <span className="text-muted-foreground text-xs">→</span>
+                <TimestampInput
+                  data-testid={`input-line-end-${line.id}`}
+                  valueMs={line.endMs}
+                  onChange={(value) => onLineTimestampChange(line.id, "endMs", value)}
+                />
+              </div>
+            )}
+          </div>
+
+          {!isEditing && (
+            <div className={`flex-shrink-0 flex items-center gap-1 transition-opacity ${isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    data-testid={`button-play-line-${line.id}`}
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLinePlay(line.id);
+                    }}
+                    disabled={!hasTimestamps}
+                  >
+                    <Play className="h-3 w-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Play line</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    data-testid={`button-edit-line-${line.id}`}
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEditing(line);
+                    }}
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Edit text</TooltipContent>
+              </Tooltip>
+
+              {onSplitSection && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      data-testid={`button-split-at-${line.id}`}
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowSplitDialog(line.id);
+                        setSplitFirstTitle("");
+                        setSplitSecondTitle("");
+                      }}
+                    >
+                      <Scissors className="h-3 w-3" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Split into subsections here</TooltipContent>
+                </Tooltip>
+              )}
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    data-testid={`button-insert-line-${line.id}`}
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLineInsert(line.id);
+                    }}
+                  >
+                    <Plus className="h-3 w-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Insert line below</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    data-testid={`button-delete-line-${line.id}`}
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 hover:text-destructive"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLineDelete(line.id);
+                    }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Delete line</TooltipContent>
+              </Tooltip>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="h-full flex flex-col bg-card">
@@ -124,182 +398,162 @@ export function LineEditor({
             <span className="text-destructive/70">
               {filteredLines.filter((l) => l.needsReview).length} need review
             </span>
+            {hasSubsections && (
+              <span>{sectionSubsections.length} subsections</span>
+            )}
           </div>
         </div>
       )}
 
       <ScrollArea className="flex-1 scrollbar-thin">
         <div className="p-2 md:p-4 space-y-1">
-          {filteredLines.map((line) => {
-            const isActive = line.id === activeLineId;
-            const isEditing = line.id === editingLineId;
-            const hasTimestamps = line.startMs !== null && line.endMs !== null;
-
-            return (
-              <div
-                key={line.id}
-                data-testid={`line-item-${line.id}`}
-                onClick={() => !isEditing && onLineSelect(line.id)}
-                className={`group rounded-lg p-3 cursor-pointer transition-all duration-150 ${
-                  isActive
-                    ? "line-highlight"
-                    : line.needsReview
-                    ? "line-needs-review"
-                    : "hover:bg-secondary/50"
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="flex-shrink-0 flex flex-col items-center gap-1 pt-0.5">
-                    <span className="text-[10px] font-mono text-muted-foreground w-6 text-right">
-                      {line.position}
-                    </span>
-                    {line.needsReview && (
-                      <Tooltip>
-                        <TooltipTrigger>
-                          <AlertTriangle className="h-3 w-3 text-destructive/70" />
-                        </TooltipTrigger>
-                        <TooltipContent>Needs review</TooltipContent>
-                      </Tooltip>
-                    )}
+          {hasSubsections ? (
+            groupedContent.map((group, groupIndex) => {
+              if (group.type === "unassigned") {
+                return (
+                  <div key="unassigned" className="mb-4">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-3 py-2">
+                      Unassigned Lines
+                    </div>
+                    {group.lines.map(renderLine)}
                   </div>
+                );
+              }
 
-                  <div className="flex-1 min-w-0">
-                    {isEditing ? (
-                      <div className="flex flex-col gap-2">
-                        <textarea
-                          data-testid={`input-line-text-${line.id}`}
-                          value={editText}
-                          onChange={(e) => setEditText(e.target.value)}
-                          className="w-full p-2 font-greek text-lg leading-relaxed bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring resize-none"
-                          rows={2}
-                          autoFocus
-                        />
-                        <div className="flex gap-2">
-                          <Button
-                            data-testid={`button-save-${line.id}`}
-                            size="sm"
-                            onClick={saveEdit}
-                            className="gap-1"
-                          >
-                            <Check className="h-3 w-3" /> Save
+              if (group.type === "subsection") {
+                const sub = group.subsection;
+                const isCollapsed = collapsedSubsections.has(sub.id);
+                const isEditingSub = editingSubsectionId === sub.id;
+
+                return (
+                  <div key={sub.id} className="mb-4 border border-border/50 rounded-lg overflow-hidden">
+                    <div
+                      className="flex items-center gap-2 px-3 py-2 bg-muted/30 border-b border-border/30 cursor-pointer"
+                      onClick={() => toggleSubsection(sub.id)}
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                      )}
+                      {isEditingSub ? (
+                        <div className="flex items-center gap-1 flex-1" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            data-testid={`input-subsection-title-${sub.id}`}
+                            type="text"
+                            value={editSubsectionTitle}
+                            onChange={(e) => setEditSubsectionTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                onSubsectionRename?.(sub.id, editSubsectionTitle.trim());
+                                setEditingSubsectionId(null);
+                              }
+                              if (e.key === "Escape") setEditingSubsectionId(null);
+                            }}
+                            className="flex-1 text-sm font-medium bg-background border border-input rounded px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-ring"
+                            autoFocus
+                          />
+                          <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => {
+                            onSubsectionRename?.(sub.id, editSubsectionTitle.trim());
+                            setEditingSubsectionId(null);
+                          }}>
+                            <Check className="h-3 w-3" />
                           </Button>
-                          <Button
-                            data-testid={`button-cancel-${line.id}`}
-                            size="sm"
-                            variant="ghost"
-                            onClick={cancelEdit}
-                            className="gap-1"
-                          >
-                            <X className="h-3 w-3" /> Cancel
+                          <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => setEditingSubsectionId(null)}>
+                            <X className="h-3 w-3" />
                           </Button>
                         </div>
-                      </div>
-                    ) : (
-                      <p className="font-greek text-base md:text-lg leading-relaxed text-foreground">
-                        {line.text}
-                      </p>
-                    )}
-
-                    {!isEditing && (
-                      <div
-                        className="flex items-center gap-2 mt-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <TimestampInput
-                          data-testid={`input-line-start-${line.id}`}
-                          valueMs={line.startMs}
-                          onChange={(value) => onLineTimestampChange(line.id, "startMs", value)}
-                        />
-                        <span className="text-muted-foreground text-xs">→</span>
-                        <TimestampInput
-                          data-testid={`input-line-end-${line.id}`}
-                          valueMs={line.endMs}
-                          onChange={(value) => onLineTimestampChange(line.id, "endMs", value)}
-                        />
+                      ) : (
+                        <span className="text-sm font-medium text-foreground flex-1">{sub.title}</span>
+                      )}
+                      <span className="text-[10px] text-muted-foreground">{group.lines.length} lines</span>
+                      {!isEditingSub && (
+                        <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                          {onSubsectionTimestampChange && (
+                            <div className="flex items-center gap-1 text-[10px] text-muted-foreground mr-1">
+                              <TimestampInput
+                                data-testid={`input-subsection-start-${sub.id}`}
+                                valueMs={sub.startMs}
+                                onChange={(value) => onSubsectionTimestampChange(sub.id, "startMs", value)}
+                              />
+                              <span>–</span>
+                              <TimestampInput
+                                data-testid={`input-subsection-end-${sub.id}`}
+                                valueMs={sub.endMs}
+                                onChange={(value) => onSubsectionTimestampChange(sub.id, "endMs", value)}
+                              />
+                            </div>
+                          )}
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                data-testid={`button-edit-subsection-${sub.id}`}
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                onClick={() => {
+                                  setEditingSubsectionId(sub.id);
+                                  setEditSubsectionTitle(sub.title);
+                                }}
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Rename subsection</TooltipContent>
+                          </Tooltip>
+                          {onSubsectionExportAudio && sub.startMs !== null && sub.endMs !== null && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  data-testid={`button-export-audio-subsection-${sub.id}`}
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-6 w-6"
+                                  onClick={() => onSubsectionExportAudio(sub.id)}
+                                >
+                                  <Download className="h-3 w-3" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Export audio</TooltipContent>
+                            </Tooltip>
+                          )}
+                          {onSubsectionDelete && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  data-testid={`button-delete-subsection-${sub.id}`}
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-6 w-6 hover:text-destructive"
+                                  onClick={() => onSubsectionDelete(sub.id)}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Delete subsection (keeps lines)</TooltipContent>
+                            </Tooltip>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {!isCollapsed && (
+                      <div className="space-y-1 p-1">
+                        {group.lines.map(renderLine)}
                       </div>
                     )}
                   </div>
+                );
+              }
 
-                  {!isEditing && (
-                    <div className={`flex-shrink-0 flex items-center gap-1 transition-opacity ${isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            data-testid={`button-play-line-${line.id}`}
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onLinePlay(line.id);
-                            }}
-                            disabled={!hasTimestamps}
-                          >
-                            <Play className="h-3 w-3" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Play line</TooltipContent>
-                      </Tooltip>
-
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            data-testid={`button-edit-line-${line.id}`}
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              startEditing(line);
-                            }}
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Edit text</TooltipContent>
-                      </Tooltip>
-
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            data-testid={`button-insert-line-${line.id}`}
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onLineInsert(line.id);
-                            }}
-                          >
-                            <Plus className="h-3 w-3" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Insert line below</TooltipContent>
-                      </Tooltip>
-
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            data-testid={`button-delete-line-${line.id}`}
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 hover:text-destructive"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onLineDelete(line.id);
-                            }}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Delete line</TooltipContent>
-                      </Tooltip>
-                    </div>
-                  )}
+              return (
+                <div key={groupIndex} className="space-y-1">
+                  {(group as any).lines?.map(renderLine)}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          ) : (
+            filteredLines.map(renderLine)
+          )}
 
           <button
             data-testid="button-add-line"
@@ -343,6 +597,52 @@ export function LineEditor({
               disabled={addLinesText.split('\n').filter((t) => t.trim().length > 0).length === 0}
             >
               Add Lines
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showSplitDialog !== null} onOpenChange={() => setShowSplitDialog(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Split Into Subsections</DialogTitle>
+            <DialogDescription>
+              This will create two subsections at this split point. Lines above (and including the selected line) go into the first subsection, lines below go into the second.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div>
+              <label className="text-sm font-medium text-foreground">First Subsection Title</label>
+              <input
+                data-testid="input-split-first-title"
+                type="text"
+                value={splitFirstTitle}
+                onChange={(e) => setSplitFirstTitle(e.target.value)}
+                placeholder="e.g., Part A"
+                className="w-full mt-1 p-2 bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="text-sm font-medium text-foreground">Second Subsection Title</label>
+              <input
+                data-testid="input-split-second-title"
+                type="text"
+                value={splitSecondTitle}
+                onChange={(e) => setSplitSecondTitle(e.target.value)}
+                placeholder="e.g., Part B"
+                className="w-full mt-1 p-2 bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setShowSplitDialog(null)}>Cancel</Button>
+            <Button
+              data-testid="button-confirm-split"
+              onClick={handleSplitSubmit}
+              disabled={!splitFirstTitle.trim() || !splitSecondTitle.trim()}
+            >
+              Split
             </Button>
           </DialogFooter>
         </DialogContent>

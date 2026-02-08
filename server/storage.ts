@@ -1,27 +1,27 @@
 import {
   projects,
   sections,
+  subsections,
   lines,
   type Project,
   type InsertProject,
   type Section,
   type InsertSection,
+  type Subsection,
+  type InsertSubsection,
   type Line,
   type InsertLine,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, asc } from "drizzle-orm";
+import { eq, and, desc, asc, gt, sql } from "drizzle-orm";
 
-// Storage interface for all CRUD operations
 export interface IStorage {
-  // Projects
   createProject(userId: string, project: InsertProject): Promise<Project>;
   getProject(id: string, userId: string): Promise<Project | undefined>;
   listProjects(userId: string): Promise<Project[]>;
   updateProject(id: string, userId: string, updates: Partial<InsertProject>): Promise<Project | undefined>;
   deleteProject(id: string, userId: string): Promise<boolean>;
 
-  // Sections
   createSection(section: InsertSection): Promise<Section>;
   getSection(id: string): Promise<Section | undefined>;
   getSectionsByProject(projectId: string): Promise<Section[]>;
@@ -29,7 +29,13 @@ export interface IStorage {
   deleteSection(id: string): Promise<boolean>;
   appendLinesToSection(sectionId: string, texts: string[]): Promise<Line[]>;
 
-  // Lines
+  createSubsection(subsection: InsertSubsection): Promise<Subsection>;
+  getSubsection(id: string): Promise<Subsection | undefined>;
+  getSubsectionsBySection(sectionId: string): Promise<Subsection[]>;
+  getSubsectionsByProject(projectId: string): Promise<Subsection[]>;
+  updateSubsection(id: string, updates: Partial<InsertSubsection>): Promise<Subsection | undefined>;
+  deleteSubsection(id: string): Promise<boolean>;
+
   createLine(line: InsertLine): Promise<Line>;
   getLinesByProject(projectId: string): Promise<Line[]>;
   getLinesBySection(sectionId: string): Promise<Line[]>;
@@ -38,10 +44,10 @@ export interface IStorage {
   deleteLine(id: string): Promise<boolean>;
   bulkUpdateLinePositions(lineUpdates: { id: string; position: number }[]): Promise<void>;
   insertLineAfter(afterLineId: string, text: string): Promise<Line>;
+  renumberProjectLines(projectId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
-  // Projects
   async createProject(userId: string, project: InsertProject): Promise<Project> {
     const [created] = await db
       .insert(projects)
@@ -86,7 +92,6 @@ export class DatabaseStorage implements IStorage {
     return result.rowCount !== null && result.rowCount > 0;
   }
 
-  // Sections
   async createSection(section: InsertSection): Promise<Section> {
     const [created] = await db.insert(sections).values(section).returning();
     return created;
@@ -120,47 +125,35 @@ export class DatabaseStorage implements IStorage {
   }
 
   async appendLinesToSection(sectionId: string, texts: string[]): Promise<Line[]> {
-    // Get the section to find the project ID
     const section = await this.getSection(sectionId);
     if (!section) {
       throw new Error("Section not found");
     }
 
-    // Get all lines and sections in the project
     const projectLines = await this.getLinesByProject(section.projectId);
     const projectSections = await this.getSectionsByProject(section.projectId);
     
-    // Find the lines in this section
     const sectionLines = projectLines.filter((l) => l.sectionId === sectionId);
     
     let basePosition: number;
     
     if (sectionLines.length > 0) {
-      // If section has lines, insert after the last one
       basePosition = Math.max(...sectionLines.map((l) => l.position));
     } else {
-      // Section is empty - find the correct position based on section order
-      // Get all sections that come before this one
       const precedingSections = projectSections.filter((s) => s.position < section.position);
-      
-      // Find the highest line position in any preceding section
       const precedingSectionIds = new Set(precedingSections.map((s) => s.id));
       const linesInPrecedingSections = projectLines.filter((l) => precedingSectionIds.has(l.sectionId));
       
       if (linesInPrecedingSections.length > 0) {
         basePosition = Math.max(...linesInPrecedingSections.map((l) => l.position));
       } else {
-        // No preceding sections have lines, start at position 0
         basePosition = 0;
       }
     }
     
-    // Find lines with position > basePosition (lines that need to be shifted)
     const linesToShift = projectLines.filter((l) => l.position > basePosition);
 
-    // Use a transaction to shift positions and insert new lines
     const newLines = await db.transaction(async (tx) => {
-      // Shift all lines after the insertion point
       for (const line of linesToShift) {
         await tx
           .update(lines)
@@ -168,7 +161,6 @@ export class DatabaseStorage implements IStorage {
           .where(eq(lines.id, line.id));
       }
 
-      // Insert the new lines
       const insertedLines: Line[] = [];
       for (let i = 0; i < texts.length; i++) {
         const [newLine] = await tx
@@ -192,7 +184,50 @@ export class DatabaseStorage implements IStorage {
     return newLines;
   }
 
-  // Lines
+  async createSubsection(subsection: InsertSubsection): Promise<Subsection> {
+    const [created] = await db.insert(subsections).values(subsection).returning();
+    return created;
+  }
+
+  async getSubsection(id: string): Promise<Subsection | undefined> {
+    const [subsection] = await db.select().from(subsections).where(eq(subsections.id, id));
+    return subsection;
+  }
+
+  async getSubsectionsBySection(sectionId: string): Promise<Subsection[]> {
+    return db
+      .select()
+      .from(subsections)
+      .where(eq(subsections.sectionId, sectionId))
+      .orderBy(asc(subsections.position));
+  }
+
+  async getSubsectionsByProject(projectId: string): Promise<Subsection[]> {
+    return db
+      .select()
+      .from(subsections)
+      .where(eq(subsections.projectId, projectId))
+      .orderBy(asc(subsections.position));
+  }
+
+  async updateSubsection(id: string, updates: Partial<InsertSubsection>): Promise<Subsection | undefined> {
+    const [updated] = await db
+      .update(subsections)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(subsections.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteSubsection(id: string): Promise<boolean> {
+    await db
+      .update(lines)
+      .set({ subsectionId: null, updatedAt: new Date() })
+      .where(eq(lines.subsectionId, id));
+    const result = await db.delete(subsections).where(eq(subsections.id, id));
+    return result.rowCount !== null && result.rowCount > 0;
+  }
+
   async createLine(line: InsertLine): Promise<Line> {
     const [created] = await db.insert(lines).values(line).returning();
     return created;
@@ -229,7 +264,6 @@ export class DatabaseStorage implements IStorage {
   }
 
   async bulkUpdateLinePositions(lineUpdates: { id: string; position: number }[]): Promise<void> {
-    // Update positions in a transaction
     await db.transaction(async (tx) => {
       for (const { id, position } of lineUpdates) {
         await tx
@@ -246,19 +280,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   async insertLineAfter(afterLineId: string, text: string): Promise<Line> {
-    // Get the line we're inserting after
     const afterLine = await this.getLine(afterLineId);
     if (!afterLine) {
       throw new Error("Line not found");
     }
 
-    // Get all lines in the project with position > afterLine.position
     const projectLines = await this.getLinesByProject(afterLine.projectId);
     const linesToShift = projectLines.filter((l) => l.position > afterLine.position);
 
-    // Use a transaction to shift positions and insert new line
     const [newLine] = await db.transaction(async (tx) => {
-      // Shift all lines after the target line by 1
       for (const line of linesToShift) {
         await tx
           .update(lines)
@@ -266,12 +296,12 @@ export class DatabaseStorage implements IStorage {
           .where(eq(lines.id, line.id));
       }
 
-      // Insert the new line
       return tx
         .insert(lines)
         .values({
           projectId: afterLine.projectId,
           sectionId: afterLine.sectionId,
+          subsectionId: afterLine.subsectionId,
           text,
           startMs: null,
           endMs: null,
@@ -282,6 +312,20 @@ export class DatabaseStorage implements IStorage {
     });
 
     return newLine;
+  }
+
+  async renumberProjectLines(projectId: string): Promise<void> {
+    const allLines = await this.getLinesByProject(projectId);
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < allLines.length; i++) {
+        if (allLines[i].position !== i + 1) {
+          await tx
+            .update(lines)
+            .set({ position: i + 1, updatedAt: new Date() })
+            .where(eq(lines.id, allLines[i].id));
+        }
+      }
+    });
   }
 }
 

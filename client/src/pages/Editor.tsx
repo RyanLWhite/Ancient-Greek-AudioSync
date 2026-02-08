@@ -44,10 +44,23 @@ interface Section {
   updatedAt: string;
 }
 
+interface Subsection {
+  id: string;
+  sectionId: string;
+  projectId: string;
+  title: string;
+  startMs: number | null;
+  endMs: number | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface Line {
   id: string;
   projectId: string;
   sectionId: string;
+  subsectionId: string | null;
   text: string;
   startMs: number | null;
   endMs: number | null;
@@ -127,30 +140,27 @@ export default function Editor() {
   const [isSlicingAudio, setIsSlicingAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   
-  // Optimistic updates: local pending changes that haven't been saved yet
   const pendingLineUpdatesRef = useRef<Map<string, PendingLineUpdate>>(new Map());
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
   const rafRef = useRef<number | null>(null);
   const lastTimeUpdateRef = useRef<number>(0);
   
-  // Refs to track current state values - avoids stale closures in rAF loop
   const isPlayingRef = useRef(false);
   const isLoopingRef = useRef(false);
   const activeLineDataRef = useRef<{ startMs: number | null; endMs: number | null } | null>(null);
 
-  // Synchronous play helper - starts audio immediately without waiting for React re-render
-  // This is critical for precise timing between timestamps and actual playback
+  const decodedAudioRef = useRef<AudioBuffer | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
   const playAudioAt = useCallback((timeMs: number) => {
     const audio = audioRef.current;
     if (!audio) return;
     
-    // Set time and start playback synchronously
     audio.currentTime = timeMs / 1000;
     setCurrentTimeMs(timeMs);
     
     if (audio.readyState >= 2) {
-      // Audio is ready - play immediately
       audio.play().catch((err) => {
         console.error("Error playing audio:", err);
         toast.error("Could not play audio");
@@ -158,9 +168,8 @@ export default function Editor() {
       });
       setIsPlaying(true);
     } else {
-      // Audio not ready - wait for canplay then play
       const handleCanPlay = () => {
-        audio.currentTime = timeMs / 1000; // Re-apply seek after buffering
+        audio.currentTime = timeMs / 1000;
         audio.play().catch((err) => {
           console.error("Error playing audio:", err);
           toast.error("Could not play audio");
@@ -173,14 +182,11 @@ export default function Editor() {
     }
   }, []);
 
-  // Pause/resume sync - handles pause and resume from current position
-  // Note: seeking to a specific time and playing is handled by playAudioAt() in handlers
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     if (isPlaying) {
-      // Resume playback from current position (no seek needed)
       if (audio.paused) {
         audio.play().catch((err) => {
           console.error("Error resuming audio:", err);
@@ -192,7 +198,6 @@ export default function Editor() {
     }
   }, [isPlaying]);
 
-  // Keep refs synced with state for use in rAF loop (avoids stale closures)
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
@@ -241,6 +246,20 @@ export default function Editor() {
     enabled: !!params.projectId && isAuthenticated,
   });
 
+  const { data: subsections = [] } = useQuery<Subsection[]>({
+    queryKey: ["subsections", params.projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${params.projectId}/subsections`, {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    enabled: !!params.projectId && isAuthenticated,
+  });
+
   const { data: serverLines = [], isLoading: linesLoading } = useQuery<Line[]>({
     queryKey: ["lines", params.projectId],
     queryFn: async () => {
@@ -255,7 +274,6 @@ export default function Editor() {
     enabled: !!params.projectId && isAuthenticated,
   });
 
-  // Merge server lines with local optimistic updates for instant UI feedback
   const lines = useMemo(() => {
     if (localLineOverrides.size === 0) return serverLines;
     return serverLines.map(line => {
@@ -270,8 +288,6 @@ export default function Editor() {
     });
   }, [serverLines, localLineOverrides]);
 
-  // Keep activeLineDataRef updated with latest timestamps (including optimistic updates)
-  // This allows the looping logic to always use current values without stale closures
   useEffect(() => {
     if (!activeLineId) {
       activeLineDataRef.current = null;
@@ -286,19 +302,16 @@ export default function Editor() {
     }
   }, [activeLineId, lines]);
 
-  // Debounced save function - batches pending updates and saves them
   const flushPendingUpdates = useCallback(async () => {
     const updates = Array.from(pendingLineUpdatesRef.current.entries());
     if (updates.length === 0) return;
     
-    // Capture the exact objects we're saving so we can check for concurrent edits later
     const savingUpdates = updates.map(([lineId, changes]) => ({
       lineId,
       changes,
-      originalRef: changes, // Keep reference to detect if it changed during save
+      originalRef: changes,
     }));
     
-    // Save all updates in parallel (don't clear pending yet - wait for results)
     const savePromises = savingUpdates.map(async ({ lineId, changes, originalRef }) => {
       try {
         const res = await fetch(`/api/lines/${lineId}`, {
@@ -321,23 +334,15 @@ export default function Editor() {
     const successes = results.filter(r => r.success);
     const failures = results.filter(r => !r.success);
     
-    // Check which saves are still "current" (no newer edits made during the save)
     const currentSuccesses = successes.filter(({ lineId, originalRef }) => {
       const currentEntry = pendingLineUpdatesRef.current.get(lineId);
       return currentEntry === originalRef;
     });
-    const staleSuccesses = successes.filter(({ lineId, originalRef }) => {
-      const currentEntry = pendingLineUpdatesRef.current.get(lineId);
-      return currentEntry !== originalRef;
-    });
     
-    // Only remove items that haven't been modified since the save started
     currentSuccesses.forEach(({ lineId }) => {
       pendingLineUpdatesRef.current.delete(lineId);
     });
-    // Stale successes: newer edits exist, keep them queued for next save
     
-    // Only update cache for saves that are still current (no newer edits)
     if (currentSuccesses.length > 0) {
       queryClient.setQueryData<Line[]>(["lines", params.projectId], (oldLines) => {
         if (!oldLines) return oldLines;
@@ -353,7 +358,6 @@ export default function Editor() {
           };
         });
       });
-      // Clear local overrides only for current saves
       setLocalLineOverrides(prev => {
         const next = new Map(prev);
         currentSuccesses.forEach(({ lineId }) => {
@@ -363,7 +367,6 @@ export default function Editor() {
       });
     }
     
-    // Check if there are still pending items (failures or concurrent edits)
     const hasPendingItems = pendingLineUpdatesRef.current.size > 0;
     
     if (failures.length > 0) {
@@ -371,34 +374,29 @@ export default function Editor() {
     }
     
     if (hasPendingItems) {
-      // Still have items to save - schedule retry
       setHasUnsavedChanges(true);
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
       }
       saveTimeoutRef.current = setTimeout(() => {
         flushPendingUpdates();
-      }, failures.length > 0 ? 3000 : 1000); // Longer delay for failures
+      }, failures.length > 0 ? 3000 : 1000);
     } else {
-      // All saves succeeded and no new edits
       setHasUnsavedChanges(false);
     }
   }, [params.projectId, queryClient]);
 
-  // Schedule debounced save
   const scheduleSave = useCallback(() => {
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current);
     }
     saveTimeoutRef.current = setTimeout(() => {
       flushPendingUpdates();
-    }, 1000); // Save after 1 second of inactivity
+    }, 1000);
     setHasUnsavedChanges(true);
   }, [flushPendingUpdates]);
 
-  // Optimistic update helper for timestamps
   const updateLineOptimistically = useCallback((lineId: string, updates: PendingLineUpdate) => {
-    // Update local state immediately for instant feedback
     setLocalLineOverrides(prev => {
       const next = new Map(prev);
       const existing = next.get(lineId) || {};
@@ -406,21 +404,17 @@ export default function Editor() {
       return next;
     });
     
-    // Queue for batched save
     const existing = pendingLineUpdatesRef.current.get(lineId) || {};
     pendingLineUpdatesRef.current.set(lineId, { ...existing, ...updates });
     
-    // Schedule debounced save
     scheduleSave();
   }, [scheduleSave]);
 
-  // Cleanup on unmount - flush any pending saves
   useEffect(() => {
     return () => {
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
       }
-      // Flush synchronously on unmount
       if (pendingLineUpdatesRef.current.size > 0) {
         flushPendingUpdates();
       }
@@ -439,8 +433,6 @@ export default function Editor() {
     }
   }, [serverLines, activeLineId]);
 
-  // High-frequency audio loop using requestAnimationFrame
-  // Uses refs to avoid stale closures and throttles time state updates to reduce re-renders
   useEffect(() => {
     if (!isPlaying) {
       if (rafRef.current !== null) {
@@ -457,29 +449,23 @@ export default function Editor() {
         return;
       }
       
-      // Check if still playing using ref (avoids stale closure)
       if (!isPlayingRef.current) {
-        return; // Stop the loop
+        return;
       }
       
       const currentMs = Math.round(audio.currentTime * 1000);
       
-      // Throttle time state updates to ~20fps (every 50ms) to reduce React re-renders
-      // This keeps UI responsive while still showing smooth playback progress
       const now = performance.now();
       if (now - lastTimeUpdateRef.current >= 50) {
         setCurrentTimeMs(currentMs);
         lastTimeUpdateRef.current = now;
       }
       
-      // Handle line looping at full 60fps for precise loop points
-      // Uses refs to always read latest values (including optimistic updates)
       if (isLoopingRef.current) {
         const lineData = activeLineDataRef.current;
         if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
           if (currentMs >= lineData.endMs) {
             audio.currentTime = lineData.startMs / 1000;
-            // Force immediate time state update after loop
             setCurrentTimeMs(lineData.startMs);
             lastTimeUpdateRef.current = now;
           }
@@ -531,9 +517,7 @@ export default function Editor() {
     onError: (error: any) => {
       if (isUnauthorizedError(error)) {
         toast.error("Session expired. Redirecting to login...");
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
         return;
       }
       toast.error("Failed to update line");
@@ -563,9 +547,7 @@ export default function Editor() {
     onError: (error: any) => {
       if (isUnauthorizedError(error)) {
         toast.error("Session expired. Redirecting to login...");
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
         return;
       }
       toast.error("Failed to delete line");
@@ -593,9 +575,7 @@ export default function Editor() {
     onError: (error: any) => {
       if (isUnauthorizedError(error)) {
         toast.error("Session expired. Redirecting to login...");
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
         return;
       }
       toast.error("Failed to insert line");
@@ -625,9 +605,7 @@ export default function Editor() {
     onError: (error: any) => {
       if (isUnauthorizedError(error)) {
         toast.error("Session expired. Redirecting to login...");
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
         return;
       }
       toast.error("Failed to add lines");
@@ -653,23 +631,151 @@ export default function Editor() {
     onError: (error: any) => {
       if (isUnauthorizedError(error)) {
         toast.error("Session expired. Redirecting to login...");
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
         return;
       }
       toast.error("Failed to update section");
     },
   });
 
-  // Sync playback speed
+  const createSectionMutation = useMutation({
+    mutationFn: async ({ title, texts }: { title: string; texts?: string[] }) => {
+      const res = await fetch(`/api/projects/${params.projectId}/sections`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ title, texts }),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: (data: { section: Section; linesCreated: number }) => {
+      queryClient.invalidateQueries({ queryKey: ["sections", params.projectId] });
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      setActiveSectionId(data.section.id);
+      toast.success(`Section created with ${data.linesCreated} lines`);
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
+        return;
+      }
+      toast.error("Failed to create section");
+    },
+  });
+
+  const deleteSectionMutation = useMutation({
+    mutationFn: async (sectionId: string) => {
+      const res = await fetch(`/api/sections/${sectionId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: (_, sectionId) => {
+      queryClient.invalidateQueries({ queryKey: ["sections", params.projectId] });
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      queryClient.invalidateQueries({ queryKey: ["subsections", params.projectId] });
+      if (activeSectionId === sectionId) {
+        const remaining = sections.filter((s) => s.id !== sectionId);
+        setActiveSectionId(remaining.length > 0 ? remaining[0].id : null);
+      }
+      toast.success("Section deleted");
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
+        return;
+      }
+      toast.error("Failed to delete section");
+    },
+  });
+
+  const splitSectionMutation = useMutation({
+    mutationFn: async ({ sectionId, splitAfterLineId, firstTitle, secondTitle }: {
+      sectionId: string; splitAfterLineId: string; firstTitle: string; secondTitle: string;
+    }) => {
+      const res = await fetch(`/api/sections/${sectionId}/split`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ splitAfterLineId, firstTitle, secondTitle }),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["subsections", params.projectId] });
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      toast.success("Section split into subsections");
+    },
+    onError: (error: any) => {
+      if (isUnauthorizedError(error)) {
+        toast.error("Session expired. Redirecting to login...");
+        setTimeout(() => { window.location.href = "/api/login"; }, 500);
+        return;
+      }
+      toast.error("Failed to split section");
+    },
+  });
+
+  const updateSubsectionMutation = useMutation({
+    mutationFn: async (data: { id: string; updates: Partial<Subsection> }) => {
+      const res = await fetch(`/api/subsections/${data.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(data.updates),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["subsections", params.projectId] });
+    },
+    onError: () => {
+      toast.error("Failed to update subsection");
+    },
+  });
+
+  const deleteSubsectionMutation = useMutation({
+    mutationFn: async (subsectionId: string) => {
+      const res = await fetch(`/api/subsections/${subsectionId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["subsections", params.projectId] });
+      queryClient.invalidateQueries({ queryKey: ["lines", params.projectId] });
+      toast.success("Subsection deleted (lines kept)");
+    },
+    onError: () => {
+      toast.error("Failed to delete subsection");
+    },
+  });
+
   useEffect(() => {
     const audio = audioRef.current;
     if (audio) {
       audio.playbackRate = playbackSpeed;
     }
   }, [playbackSpeed]);
-
 
   const handleSectionClick = useCallback(
     (sectionId: string) => {
@@ -710,7 +816,6 @@ export default function Editor() {
       setActiveLineId(lineId);
       const line = lines.find((l) => l.id === lineId);
       if (line && line.startMs !== null) {
-        // Use synchronous playback for precise timing
         playAudioAt(line.startMs);
       }
     },
@@ -726,7 +831,6 @@ export default function Editor() {
 
   const handleLineTimestampChange = useCallback(
     (lineId: string, field: "startMs" | "endMs", value: number | null) => {
-      // Use optimistic updates for timestamps (fast local update + debounced save)
       updateLineOptimistically(lineId, { [field]: value });
     },
     [updateLineOptimistically]
@@ -760,9 +864,148 @@ export default function Editor() {
     [updateSectionMutation]
   );
 
+  const handleSectionAdd = useCallback(
+    (title: string, texts?: string[]) => {
+      createSectionMutation.mutate({ title, texts });
+    },
+    [createSectionMutation]
+  );
+
+  const handleSectionRename = useCallback(
+    (sectionId: string, newTitle: string) => {
+      updateSectionMutation.mutate({ id: sectionId, updates: { title: newTitle } });
+    },
+    [updateSectionMutation]
+  );
+
+  const handleSectionDelete = useCallback(
+    (sectionId: string) => {
+      deleteSectionMutation.mutate(sectionId);
+    },
+    [deleteSectionMutation]
+  );
+
+  const handleSplitSection = useCallback(
+    (sectionId: string, splitAfterLineId: string, firstTitle: string, secondTitle: string) => {
+      splitSectionMutation.mutate({ sectionId, splitAfterLineId, firstTitle, secondTitle });
+    },
+    [splitSectionMutation]
+  );
+
+  const handleSubsectionRename = useCallback(
+    (subsectionId: string, newTitle: string) => {
+      updateSubsectionMutation.mutate({ id: subsectionId, updates: { title: newTitle } });
+    },
+    [updateSubsectionMutation]
+  );
+
+  const handleSubsectionDelete = useCallback(
+    (subsectionId: string) => {
+      deleteSubsectionMutation.mutate(subsectionId);
+    },
+    [deleteSubsectionMutation]
+  );
+
+  const handleSubsectionTimestampChange = useCallback(
+    (subsectionId: string, field: "startMs" | "endMs", value: number | null) => {
+      updateSubsectionMutation.mutate({ id: subsectionId, updates: { [field]: value } });
+    },
+    [updateSubsectionMutation]
+  );
+
+  const getDecodedAudio = useCallback(async (): Promise<AudioBuffer | null> => {
+    if (decodedAudioRef.current) return decodedAudioRef.current;
+    if (!project?.audioStorageKey) return null;
+
+    const audioResponse = await fetch(project.audioStorageKey, { credentials: "include" });
+    if (!audioResponse.ok) throw new Error("Failed to fetch audio file");
+    const arrayBuffer = await audioResponse.arrayBuffer();
+
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+    }
+    decodedAudioRef.current = await audioCtxRef.current.decodeAudioData(arrayBuffer);
+    return decodedAudioRef.current;
+  }, [project?.audioStorageKey]);
+
+  const exportAudioSlice = useCallback(async (startMs: number, endMs: number, filename: string) => {
+    const decoded = await getDecodedAudio();
+    if (!decoded || !audioCtxRef.current) {
+      toast.error("Could not load audio for export");
+      return;
+    }
+
+    const sampleRate = decoded.sampleRate;
+    const numChannels = decoded.numberOfChannels;
+    const startSample = Math.floor((startMs / 1000) * sampleRate);
+    const endSample = Math.min(Math.floor((endMs / 1000) * sampleRate), decoded.length);
+    const segmentLength = endSample - startSample;
+
+    if (segmentLength <= 0) {
+      toast.error("Invalid time range for export");
+      return;
+    }
+
+    const segmentBuffer = audioCtxRef.current.createBuffer(numChannels, segmentLength, sampleRate);
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sourceData = decoded.getChannelData(ch);
+      const targetData = segmentBuffer.getChannelData(ch);
+      for (let s = 0; s < segmentLength; s++) {
+        targetData[s] = sourceData[startSample + s];
+      }
+    }
+
+    const wavBlob = encodeWav(segmentBuffer);
+    const url = URL.createObjectURL(wavBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [getDecodedAudio]);
+
+  const handleSectionExportAudio = useCallback(
+    async (sectionId: string) => {
+      const section = sections.find((s) => s.id === sectionId);
+      if (!section || section.startMs === null || section.endMs === null) {
+        toast.error("Section must have both start and end timestamps");
+        return;
+      }
+      const toastId = toast.loading("Exporting section audio...");
+      try {
+        const sanitizedTitle = section.title.replace(/^##\s*/, "").replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF_\- ]/g, "_").trim() || "section";
+        await exportAudioSlice(section.startMs, section.endMs, `${sanitizedTitle}.wav`);
+        toast.success("Section audio exported!", { id: toastId });
+      } catch (error: any) {
+        toast.error(error.message || "Failed to export audio", { id: toastId });
+      }
+    },
+    [sections, exportAudioSlice]
+  );
+
+  const handleSubsectionExportAudio = useCallback(
+    async (subsectionId: string) => {
+      const sub = subsections.find((s) => s.id === subsectionId);
+      if (!sub || sub.startMs === null || sub.endMs === null) {
+        toast.error("Subsection must have both start and end timestamps");
+        return;
+      }
+      const toastId = toast.loading("Exporting subsection audio...");
+      try {
+        const sanitizedTitle = sub.title.replace(/[^a-zA-Z0-9\u0370-\u03FF\u1F00-\u1FFF_\- ]/g, "_").trim() || "subsection";
+        await exportAudioSlice(sub.startMs, sub.endMs, `${sanitizedTitle}.wav`);
+        toast.success("Subsection audio exported!", { id: toastId });
+      } catch (error: any) {
+        toast.error(error.message || "Failed to export audio", { id: toastId });
+      }
+    },
+    [subsections, exportAudioSlice]
+  );
+
   const handleMarkStart = useCallback(() => {
     if (!activeLineId) return;
-    // Read audio time directly for precise timestamp (not from stale state)
     const audio = audioRef.current;
     const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
     updateLineOptimistically(activeLineId, { startMs: preciseTimeMs });
@@ -772,12 +1015,10 @@ export default function Editor() {
     if (!activeLineId) return;
     const currentIndex = lines.findIndex((l) => l.id === activeLineId);
 
-    // Read audio time directly for precise timestamp (not from stale state)
     const audio = audioRef.current;
     const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
     updateLineOptimistically(activeLineId, { endMs: preciseTimeMs });
 
-    // Set next line's start time (contiguity mode)
     if (currentIndex < lines.length - 1) {
       const nextLine = lines[currentIndex + 1];
       if (nextLine.startMs === null) {
@@ -813,11 +1054,9 @@ export default function Editor() {
     const currentMs = Math.round(audio.currentTime * 1000);
     setCurrentTimeMs(currentMs);
     
-    // Handle line looping - uses ref to always read latest timestamps (including optimistic updates)
     if (isLooping && isPlaying) {
       const lineData = activeLineDataRef.current;
       if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
-        // Check if we've passed the end of the current line
         if (currentMs >= lineData.endMs) {
           audio.currentTime = lineData.startMs / 1000;
         }
@@ -895,23 +1134,18 @@ export default function Editor() {
 
   const handleExport = useCallback(() => {
     if (!params.projectId) return;
-    
-    // Trigger download by opening the export URL
     window.open(`/api/projects/${params.projectId}/export/yaml`, "_blank");
     toast.success("YAML manifest exported!");
   }, [params.projectId]);
 
   const handleExportText = useCallback(() => {
     if (!params.projectId) return;
-    
-    // Trigger download by opening the export URL
     window.open(`/api/projects/${params.projectId}/export/text`, "_blank");
     toast.success("Labeled text exported!");
   }, [params.projectId]);
 
   const handleExportJson = useCallback(() => {
     if (!params.projectId) return;
-    
     window.open(`/api/projects/${params.projectId}/export/json`, "_blank");
     toast.success("Project exported as .logion.json!");
   }, [params.projectId]);
@@ -932,30 +1166,27 @@ export default function Editor() {
     let audioCtx: AudioContext | null = null;
 
     try {
-      const audioResponse = await fetch(project.audioStorageKey, { credentials: "include" });
-      if (!audioResponse.ok) throw new Error("Failed to fetch audio file");
-      const arrayBuffer = await audioResponse.arrayBuffer();
-
-      audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const decodedAudio = await audioCtx.decodeAudioData(arrayBuffer);
+      const decoded = await getDecodedAudio();
+      if (!decoded) throw new Error("Failed to decode audio");
+      audioCtx = audioCtxRef.current;
 
       const { default: JSZip } = await import("jszip");
       const zip = new JSZip();
 
-      const sampleRate = decodedAudio.sampleRate;
-      const numChannels = decodedAudio.numberOfChannels;
+      const sampleRate = decoded.sampleRate;
+      const numChannels = decoded.numberOfChannels;
 
       for (let i = 0; i < timedLines.length; i++) {
         const line = timedLines[i];
         const startSample = Math.floor((line.startMs! / 1000) * sampleRate);
-        const endSample = Math.min(Math.floor((line.endMs! / 1000) * sampleRate), decodedAudio.length);
+        const endSample = Math.min(Math.floor((line.endMs! / 1000) * sampleRate), decoded.length);
         const segmentLength = endSample - startSample;
 
         if (segmentLength <= 0) continue;
 
-        const segmentBuffer = audioCtx.createBuffer(numChannels, segmentLength, sampleRate);
+        const segmentBuffer = audioCtx!.createBuffer(numChannels, segmentLength, sampleRate);
         for (let ch = 0; ch < numChannels; ch++) {
-          const sourceData = decodedAudio.getChannelData(ch);
+          const sourceData = decoded.getChannelData(ch);
           const targetData = segmentBuffer.getChannelData(ch);
           for (let s = 0; s < segmentLength; s++) {
             targetData[s] = sourceData[startSample + s];
@@ -983,17 +1214,15 @@ export default function Editor() {
       console.error("Slice audio error:", error);
       toast.error(error.message || "Failed to slice audio segments", { id: toastId });
     } finally {
-      if (audioCtx) audioCtx.close();
       setIsSlicingAudio(false);
     }
-  }, [project, lines]);
+  }, [project, lines, getDecodedAudio]);
 
   const handleAudioUpload = useCallback(async (file: File) => {
     if (!params.projectId) return;
     
     setIsUploadingAudio(true);
     try {
-      // Step 1: Get presigned upload URL
       const urlResponse = await fetch("/api/uploads/request-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1011,7 +1240,6 @@ export default function Editor() {
 
       const { uploadURL, objectPath } = await urlResponse.json();
 
-      // Step 2: Upload file directly to presigned URL
       const uploadResponse = await fetch(uploadURL, {
         method: "PUT",
         body: file,
@@ -1024,7 +1252,6 @@ export default function Editor() {
         throw new Error("Failed to upload audio file");
       }
 
-      // Step 3: Get audio duration
       const audioEl = document.createElement("audio");
       audioEl.src = URL.createObjectURL(file);
       await new Promise<void>((resolve) => {
@@ -1033,7 +1260,6 @@ export default function Editor() {
       const durationMs = Math.round(audioEl.duration * 1000);
       URL.revokeObjectURL(audioEl.src);
 
-      // Step 4: Update project with audio storage key, filename, and duration
       const updateResponse = await fetch(`/api/projects/${params.projectId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -1049,7 +1275,7 @@ export default function Editor() {
         throw new Error("Failed to update project with audio info");
       }
 
-      // Refresh project data and project list
+      decodedAudioRef.current = null;
       queryClient.invalidateQueries({ queryKey: ["project", params.projectId] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.success("Audio file uploaded successfully!");
@@ -1133,6 +1359,10 @@ export default function Editor() {
                   setMobileTab("lines");
                 }}
                 onSectionTimestampChange={handleSectionTimestampChange}
+                onSectionAdd={handleSectionAdd}
+                onSectionRename={handleSectionRename}
+                onSectionDelete={handleSectionDelete}
+                onSectionExportAudio={handleSectionExportAudio}
               />
             )}
 
@@ -1144,6 +1374,7 @@ export default function Editor() {
                     : lines
                 }
                 sections={sections}
+                subsections={subsections}
                 activeLineId={activeLineId}
                 activeSectionId={activeSectionId}
                 onLineSelect={handleLineSelect}
@@ -1153,6 +1384,11 @@ export default function Editor() {
                 onLineDelete={handleLineDelete}
                 onLineInsert={handleLineInsert}
                 onSectionAddLines={handleSectionAddLines}
+                onSplitSection={handleSplitSection}
+                onSubsectionRename={handleSubsectionRename}
+                onSubsectionDelete={handleSubsectionDelete}
+                onSubsectionTimestampChange={handleSubsectionTimestampChange}
+                onSubsectionExportAudio={handleSubsectionExportAudio}
               />
             )}
 
@@ -1290,6 +1526,10 @@ export default function Editor() {
                 activeSectionId={activeSectionId}
                 onSectionClick={handleSectionClick}
                 onSectionTimestampChange={handleSectionTimestampChange}
+                onSectionAdd={handleSectionAdd}
+                onSectionRename={handleSectionRename}
+                onSectionDelete={handleSectionDelete}
+                onSectionExportAudio={handleSectionExportAudio}
               />
             </ResizablePanel>
 
@@ -1303,6 +1543,7 @@ export default function Editor() {
                     : lines
                 }
                 sections={sections}
+                subsections={subsections}
                 activeLineId={activeLineId}
                 activeSectionId={activeSectionId}
                 onLineSelect={handleLineSelect}
@@ -1312,51 +1553,104 @@ export default function Editor() {
                 onLineDelete={handleLineDelete}
                 onLineInsert={handleLineInsert}
                 onSectionAddLines={handleSectionAddLines}
+                onSplitSection={handleSplitSection}
+                onSubsectionRename={handleSubsectionRename}
+                onSubsectionDelete={handleSubsectionDelete}
+                onSubsectionTimestampChange={handleSubsectionTimestampChange}
+                onSubsectionExportAudio={handleSubsectionExportAudio}
               />
             </ResizablePanel>
 
             <ResizableHandle withHandle />
 
-            <ResizablePanel defaultSize={30} minSize={25} maxSize={40}>
-              <div className="h-full p-4 bg-background overflow-auto scrollbar-thin">
-                <AudioControls
-                  currentTimeMs={currentTimeMs}
-                  durationMs={audioDuration || project.audioDurationMs || 300000}
-                  isPlaying={isPlaying}
-                  playbackSpeed={playbackSpeed}
-                  isLooping={isLooping}
-                  onPlayPause={() => setIsPlaying((prev) => !prev)}
-                  onSeek={handleSeek}
-                  onRewind={handleRewind}
-                  onSpeedChange={setPlaybackSpeed}
-                  onLoopToggle={() => setIsLooping((prev) => !prev)}
-                  onMarkStart={handleMarkStart}
-                  onMarkEnd={handleMarkEnd}
-                />
+            <ResizablePanel defaultSize={30} minSize={20}>
+              <div className="h-full flex flex-col bg-card border-l border-border overflow-auto">
+                <div className="p-4 border-b border-border">
+                  <AudioControls
+                    currentTimeMs={currentTimeMs}
+                    durationMs={audioDuration || project.audioDurationMs || 300000}
+                    isPlaying={isPlaying}
+                    playbackSpeed={playbackSpeed}
+                    isLooping={isLooping}
+                    onPlayPause={() => setIsPlaying((prev) => !prev)}
+                    onSeek={handleSeek}
+                    onRewind={handleRewind}
+                    onSpeedChange={setPlaybackSpeed}
+                    onLoopToggle={() => setIsLooping((prev) => !prev)}
+                    onMarkStart={handleMarkStart}
+                    onMarkEnd={handleMarkEnd}
+                  />
+                </div>
 
-                <div className="mt-6 p-4 bg-card border border-border rounded-xl">
-                  <h3 className="text-sm font-semibold text-foreground mb-3">
-                    Current Selection
-                  </h3>
-                  {activeLineId && (
-                    <div className="space-y-2">
-                      <p className="font-greek text-base text-foreground leading-relaxed">
-                        {lines.find((l) => l.id === activeLineId)?.text}
-                      </p>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>
-                          Line {lines.find((l) => l.id === activeLineId)?.position}
-                        </span>
-                        <span>•</span>
-                        <span>
-                          Section:{" "}
-                          {sections
-                            .find((s) => s.id === activeSectionId)
-                            ?.title.replace(/^##\s*/, "")}
-                        </span>
+                <div className="p-4">
+                  <div className="p-4 bg-muted/30 border border-border rounded-xl">
+                    <h3 className="text-sm font-semibold text-foreground mb-3">
+                      Current Selection
+                    </h3>
+                    {activeLineId && (
+                      <div className="space-y-2">
+                        <p className="font-greek text-base text-foreground leading-relaxed">
+                          {lines.find((l) => l.id === activeLineId)?.text}
+                        </p>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <span>
+                            Line {lines.find((l) => l.id === activeLineId)?.position}
+                          </span>
+                          <span>•</span>
+                          <span>
+                            Section:{" "}
+                            {sections
+                              .find((s) => s.id === activeSectionId)
+                              ?.title.replace(/^##\s*/, "")}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-4 p-4 bg-muted/30 border border-border rounded-xl">
+                    <h3 className="text-sm font-semibold text-foreground mb-2">
+                      Keyboard Shortcuts
+                    </h3>
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      <div className="flex justify-between">
+                        <span>Play/Pause</span>
+                        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                          Space
+                        </kbd>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Mark Start</span>
+                        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                          S
+                        </kbd>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Mark End + Next</span>
+                        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                          E
+                        </kbd>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Rewind 2s</span>
+                        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                          ←
+                        </kbd>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Speed ±</span>
+                        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                          [ ]
+                        </kbd>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Navigate Lines</span>
+                        <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                          ↑ ↓
+                        </kbd>
                       </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               </div>
             </ResizablePanel>
