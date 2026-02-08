@@ -7,6 +7,7 @@ import { isAuthenticated } from "./replit_integrations/auth";
 import { insertProjectSchema, insertSectionSchema, insertLineSchema } from "@shared/schema";
 import { z } from "zod";
 import { fromZodError } from "zod-validation-error";
+import { ObjectStorageService } from "./replit_integrations/object_storage/objectStorage";
 
 // Helper to parse text file and extract sections/lines
 function parseTextFile(content: string): { sections: Array<{ title: string; lines: string[] }> } {
@@ -495,7 +496,33 @@ export async function registerRoutes(
       const sortedSections = [...sections].sort((a, b) => a.position - b.position);
       const sortedLines = [...lines].sort((a, b) => a.position - b.position);
 
-      const exportData = {
+      const includeAudio = req.query.includeAudio !== "false";
+      let audioData: { base64: string; contentType: string } | null = null;
+      if (includeAudio && project.audioStorageKey) {
+        try {
+          const objectStorageService = new ObjectStorageService();
+          const objectFile = await objectStorageService.getObjectEntityFile(project.audioStorageKey);
+          const [metadata] = await objectFile.getMetadata();
+          const contentType = (metadata.contentType as string) || "audio/mpeg";
+
+          const chunks: Buffer[] = [];
+          const stream = objectFile.createReadStream();
+          await new Promise<void>((resolve, reject) => {
+            stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+            stream.on("end", resolve);
+            stream.on("error", reject);
+          });
+          const buffer = Buffer.concat(chunks);
+          audioData = {
+            base64: buffer.toString("base64"),
+            contentType,
+          };
+        } catch (audioErr) {
+          console.warn("Could not include audio in export:", audioErr);
+        }
+      }
+
+      const exportData: Record<string, any> = {
         formatVersion: "1.0",
         exportedAt: new Date().toISOString(),
         project: {
@@ -519,6 +546,10 @@ export async function registerRoutes(
             })),
         })),
       };
+
+      if (audioData) {
+        exportData.audio = audioData;
+      }
 
       const sanitizedTitle = project.title.replace(/[^a-z0-9]/gi, "_");
       res.setHeader("Content-Type", "application/json");
@@ -557,12 +588,36 @@ export async function registerRoutes(
       audioDurationMs: z.number().nullable().optional(),
     }),
     sections: z.array(importSectionSchema),
+    audio: z.object({
+      base64: z.string(),
+      contentType: z.string(),
+    }).optional(),
   });
 
   app.post("/api/projects/import", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const data = importProjectSchema.parse(req.body);
+
+      let audioStorageKey: string | null = null;
+
+      if (data.audio) {
+        const objectStorageService = new ObjectStorageService();
+        const uploadURL = await objectStorageService.getObjectEntityUploadURL();
+        const audioBuffer = Buffer.from(data.audio.base64, "base64");
+
+        const uploadResponse = await fetch(uploadURL, {
+          method: "PUT",
+          body: audioBuffer,
+          headers: { "Content-Type": data.audio.contentType },
+        });
+
+        if (!uploadResponse.ok) {
+          return res.status(500).json({ message: "Failed to upload audio file during import" });
+        }
+
+        audioStorageKey = objectStorageService.normalizeObjectEntityPath(uploadURL);
+      }
 
       const sortedSections = [...data.sections].sort((a, b) => a.position - b.position);
 
@@ -573,7 +628,7 @@ export async function registerRoutes(
             userId,
             title: data.project.title,
             audioFilename: data.project.audioFilename,
-            audioStorageKey: null,
+            audioStorageKey,
             audioDurationMs: data.project.audioDurationMs ?? null,
           })
           .returning();
