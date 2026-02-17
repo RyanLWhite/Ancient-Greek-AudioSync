@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, memo } from "react";
+import { TimeStore, useTimeStoreMs } from "@/lib/timeStore";
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -118,6 +119,32 @@ function encodeWav(buffer: AudioBuffer): Blob {
   return new Blob([arrayBuffer], { type: "audio/wav" });
 }
 
+const MobileTimeBar = memo(function MobileTimeBar({
+  timeStore,
+  durationMs,
+}: {
+  timeStore: TimeStore;
+  durationMs: number;
+}) {
+  const currentTimeMs = useTimeStoreMs(timeStore);
+  const progress = durationMs > 0 ? (currentTimeMs / durationMs) * 100 : 0;
+  return (
+    <>
+      <div className="flex-1 max-w-xs">
+        <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+          <div
+            className="h-full bg-primary transition-all duration-100"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      </div>
+      <span className="text-xs text-muted-foreground font-mono min-w-[3rem] text-center">
+        {Math.floor(currentTimeMs / 60000)}:{String(Math.floor((currentTimeMs % 60000) / 1000)).padStart(2, "0")}
+      </span>
+    </>
+  );
+});
+
 export default function Editor() {
   const params = useParams<{ projectId: string }>();
   const [, navigate] = useLocation();
@@ -130,7 +157,7 @@ export default function Editor() {
   const [showNeedsReviewOnly, setShowNeedsReviewOnly] = useState(false);
   const [mobileTab, setMobileTab] = useState<"sections" | "lines" | "audio">("lines");
 
-  const [displayTimeMs, setDisplayTimeMs] = useState(0);
+  const timeStoreRef = useRef(new TimeStore());
   const currentTimeMsRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
@@ -158,7 +185,7 @@ export default function Editor() {
 
   const setTimeImmediate = useCallback((ms: number) => {
     currentTimeMsRef.current = ms;
-    setDisplayTimeMs(ms);
+    timeStoreRef.current.setTime(ms);
   }, []);
 
   const playAudioAt = useCallback((timeMs: number) => {
@@ -478,7 +505,7 @@ export default function Editor() {
       
       const now = performance.now();
       if (now - lastDisplayUpdateRef.current >= 250) {
-        setDisplayTimeMs(currentMs);
+        timeStoreRef.current.setTime(currentMs);
         lastDisplayUpdateRef.current = now;
       }
       
@@ -488,7 +515,7 @@ export default function Editor() {
           if (currentMs >= lineData.endMs) {
             audio.currentTime = lineData.startMs / 1000;
             currentTimeMsRef.current = lineData.startMs;
-            setDisplayTimeMs(lineData.startMs);
+            timeStoreRef.current.setTime(lineData.startMs);
             lastDisplayUpdateRef.current = now;
           }
         }
@@ -1077,6 +1104,14 @@ export default function Editor() {
     }
   }, [setTimeImmediate]);
 
+  const handlePlayPause = useCallback(() => {
+    setIsPlaying((prev) => !prev);
+  }, []);
+
+  const handleLoopToggle = useCallback(() => {
+    setIsLooping((prev) => !prev);
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
@@ -1409,16 +1444,16 @@ export default function Editor() {
             {mobileTab === "audio" && (
               <div className="h-full p-4 bg-background overflow-auto">
                 <AudioControls
-                  currentTimeMs={displayTimeMs}
+                  timeStore={timeStoreRef.current}
                   durationMs={audioDuration || project.audioDurationMs || 300000}
                   isPlaying={isPlaying}
                   playbackSpeed={playbackSpeed}
                   isLooping={isLooping}
-                  onPlayPause={() => setIsPlaying((prev) => !prev)}
+                  onPlayPause={handlePlayPause}
                   onSeek={handleSeek}
                   onRewind={handleRewind}
                   onSpeedChange={setPlaybackSpeed}
-                  onLoopToggle={() => setIsLooping((prev) => !prev)}
+                  onLoopToggle={handleLoopToggle}
                   onMarkStart={handleMarkStart}
                   onMarkEnd={handleMarkEnd}
                 />
@@ -1456,7 +1491,7 @@ export default function Editor() {
               <div className="flex items-center justify-center gap-4">
                 <button
                   data-testid="mobile-play-pause"
-                  onClick={() => setIsPlaying((prev) => !prev)}
+                  onClick={handlePlayPause}
                   className="h-10 w-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg"
                 >
                   {isPlaying ? (
@@ -1470,23 +1505,10 @@ export default function Editor() {
                     </svg>
                   )}
                 </button>
-                <div className="flex-1 max-w-xs">
-                  <div className="h-1.5 bg-muted rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-primary transition-all duration-100"
-                      style={{
-                        width: `${
-                          (audioDuration || project.audioDurationMs || 300000) > 0
-                            ? (displayTimeMs / (audioDuration || project.audioDurationMs || 300000)) * 100
-                            : 0
-                        }%`,
-                      }}
-                    />
-                  </div>
-                </div>
-                <span className="text-xs text-muted-foreground font-mono min-w-[3rem] text-center">
-                  {Math.floor(displayTimeMs / 60000)}:{String(Math.floor((displayTimeMs % 60000) / 1000)).padStart(2, "0")}
-                </span>
+                <MobileTimeBar
+                  timeStore={timeStoreRef.current}
+                  durationMs={audioDuration || project.audioDurationMs || 300000}
+                />
               </div>
             </div>
 
@@ -1577,16 +1599,16 @@ export default function Editor() {
               <div className="h-full flex flex-col bg-card border-l border-border overflow-auto">
                 <div className="p-4 border-b border-border">
                   <AudioControls
-                    currentTimeMs={displayTimeMs}
+                    timeStore={timeStoreRef.current}
                     durationMs={audioDuration || project.audioDurationMs || 300000}
                     isPlaying={isPlaying}
                     playbackSpeed={playbackSpeed}
                     isLooping={isLooping}
-                    onPlayPause={() => setIsPlaying((prev) => !prev)}
+                    onPlayPause={handlePlayPause}
                     onSeek={handleSeek}
                     onRewind={handleRewind}
                     onSpeedChange={setPlaybackSpeed}
-                    onLoopToggle={() => setIsLooping((prev) => !prev)}
+                    onLoopToggle={handleLoopToggle}
                     onMarkStart={handleMarkStart}
                     onMarkEnd={handleMarkEnd}
                   />

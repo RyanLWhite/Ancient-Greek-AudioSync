@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, memo } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -12,9 +12,10 @@ import {
   Gauge,
 } from "lucide-react";
 import { formatTime } from "@/lib/mockData";
+import { TimeStore, useTimeStoreMs } from "@/lib/timeStore";
 
 interface AudioControlsProps {
-  currentTimeMs: number;
+  timeStore: TimeStore;
   durationMs: number;
   isPlaying: boolean;
   playbackSpeed: number;
@@ -30,8 +31,8 @@ interface AudioControlsProps {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
-export function AudioControls({
-  currentTimeMs,
+export const AudioControls = memo(function AudioControls({
+  timeStore,
   durationMs,
   isPlaying,
   playbackSpeed,
@@ -45,6 +46,7 @@ export function AudioControls({
   onMarkEnd,
 }: AudioControlsProps) {
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const currentTimeMs = useTimeStoreMs(timeStore);
 
   const progress = durationMs > 0 ? (currentTimeMs / durationMs) * 100 : 0;
 
@@ -199,4 +201,4 @@ export function AudioControls({
       </div>
     </div>
   );
-}
+});
