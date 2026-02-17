@@ -149,6 +149,8 @@ export default function Editor() {
   const isPlayingRef = useRef(false);
   const isLoopingRef = useRef(false);
   const activeLineDataRef = useRef<{ startMs: number | null; endMs: number | null } | null>(null);
+  const activeLineIdRef = useRef<string | null>(null);
+  const linesRef = useRef<Line[]>([]);
 
   const decodedAudioRef = useRef<AudioBuffer | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -205,6 +207,10 @@ export default function Editor() {
   useEffect(() => {
     isLoopingRef.current = isLooping;
   }, [isLooping]);
+
+  useEffect(() => {
+    activeLineIdRef.current = activeLineId;
+  }, [activeLineId]);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -287,6 +293,10 @@ export default function Editor() {
       };
     });
   }, [serverLines, localLineOverrides]);
+
+  useEffect(() => {
+    linesRef.current = lines;
+  }, [lines]);
 
   useEffect(() => {
     if (!activeLineId) {
@@ -1005,28 +1015,31 @@ export default function Editor() {
   );
 
   const handleMarkStart = useCallback(() => {
-    if (!activeLineId) return;
+    const lineId = activeLineIdRef.current;
+    if (!lineId) return;
     const audio = audioRef.current;
-    const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
-    updateLineOptimistically(activeLineId, { startMs: preciseTimeMs });
-  }, [activeLineId, currentTimeMs, updateLineOptimistically]);
+    const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : 0;
+    updateLineOptimistically(lineId, { startMs: preciseTimeMs });
+  }, [updateLineOptimistically]);
 
   const handleMarkEnd = useCallback(() => {
-    if (!activeLineId) return;
-    const currentIndex = lines.findIndex((l) => l.id === activeLineId);
+    const lineId = activeLineIdRef.current;
+    if (!lineId) return;
+    const currentLines = linesRef.current;
+    const currentIndex = currentLines.findIndex((l) => l.id === lineId);
 
     const audio = audioRef.current;
-    const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
-    updateLineOptimistically(activeLineId, { endMs: preciseTimeMs });
+    const preciseTimeMs = audio ? Math.round(audio.currentTime * 1000) : 0;
+    updateLineOptimistically(lineId, { endMs: preciseTimeMs });
 
-    if (currentIndex < lines.length - 1) {
-      const nextLine = lines[currentIndex + 1];
+    if (currentIndex < currentLines.length - 1) {
+      const nextLine = currentLines[currentIndex + 1];
       if (nextLine.startMs === null) {
         updateLineOptimistically(nextLine.id, { startMs: preciseTimeMs });
       }
       setActiveLineId(nextLine.id);
     }
-  }, [activeLineId, currentTimeMs, lines, updateLineOptimistically]);
+  }, [updateLineOptimistically]);
 
   const handleSeek = useCallback(
     (ms: number) => {
@@ -1043,12 +1056,13 @@ export default function Editor() {
 
   const handleRewind = useCallback(() => {
     const audio = audioRef.current;
-    const newTime = Math.max(0, currentTimeMs - 2000);
+    const currentMs = audio ? Math.round(audio.currentTime * 1000) : 0;
+    const newTime = Math.max(0, currentMs - 2000);
     setCurrentTimeMs(newTime);
     if (audio) {
       audio.currentTime = newTime / 1000;
     }
-  }, [currentTimeMs]);
+  }, []);
 
   const handleTimeUpdate = useCallback((audio: HTMLAudioElement) => {
     const currentMs = Math.round(audio.currentTime * 1000);
@@ -1102,19 +1116,27 @@ export default function Editor() {
           break;
         case "ArrowUp":
           e.preventDefault();
-          if (activeLineId) {
-            const currentIndex = lines.findIndex((l) => l.id === activeLineId);
-            if (currentIndex > 0) {
-              handleLineSelect(lines[currentIndex - 1].id);
+          {
+            const currentLineId = activeLineIdRef.current;
+            const currentLines = linesRef.current;
+            if (currentLineId) {
+              const currentIndex = currentLines.findIndex((l) => l.id === currentLineId);
+              if (currentIndex > 0) {
+                handleLineSelect(currentLines[currentIndex - 1].id);
+              }
             }
           }
           break;
         case "ArrowDown":
           e.preventDefault();
-          if (activeLineId) {
-            const currentIndex = lines.findIndex((l) => l.id === activeLineId);
-            if (currentIndex < lines.length - 1) {
-              handleLineSelect(lines[currentIndex + 1].id);
+          {
+            const currentLineId = activeLineIdRef.current;
+            const currentLines = linesRef.current;
+            if (currentLineId) {
+              const currentIndex = currentLines.findIndex((l) => l.id === currentLineId);
+              if (currentIndex < currentLines.length - 1) {
+                handleLineSelect(currentLines[currentIndex + 1].id);
+              }
             }
           }
           break;
@@ -1124,8 +1146,6 @@ export default function Editor() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
-    activeLineId,
-    lines,
     handleRewind,
     handleMarkStart,
     handleMarkEnd,
