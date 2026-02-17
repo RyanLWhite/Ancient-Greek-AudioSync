@@ -130,7 +130,8 @@ export default function Editor() {
   const [showNeedsReviewOnly, setShowNeedsReviewOnly] = useState(false);
   const [mobileTab, setMobileTab] = useState<"sections" | "lines" | "audio">("lines");
 
-  const [currentTimeMs, setCurrentTimeMs] = useState(0);
+  const [displayTimeMs, setDisplayTimeMs] = useState(0);
+  const currentTimeMsRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [isLooping, setIsLooping] = useState(false);
@@ -144,7 +145,7 @@ export default function Editor() {
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [localLineOverrides, setLocalLineOverrides] = useState<Map<string, PendingLineUpdate>>(new Map());
   const rafRef = useRef<number | null>(null);
-  const lastTimeUpdateRef = useRef<number>(0);
+  const lastDisplayUpdateRef = useRef<number>(0);
   
   const isPlayingRef = useRef(false);
   const isLoopingRef = useRef(false);
@@ -155,12 +156,17 @@ export default function Editor() {
   const decodedAudioRef = useRef<AudioBuffer | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
+  const setTimeImmediate = useCallback((ms: number) => {
+    currentTimeMsRef.current = ms;
+    setDisplayTimeMs(ms);
+  }, []);
+
   const playAudioAt = useCallback((timeMs: number) => {
     const audio = audioRef.current;
     if (!audio) return;
     
     audio.currentTime = timeMs / 1000;
-    setCurrentTimeMs(timeMs);
+    setTimeImmediate(timeMs);
     
     if (audio.readyState >= 2) {
       audio.play().catch((err) => {
@@ -293,6 +299,10 @@ export default function Editor() {
       };
     });
   }, [serverLines, localLineOverrides]);
+
+  const filteredLines = useMemo(() => {
+    return showNeedsReviewOnly ? lines.filter((l) => l.needsReview) : lines;
+  }, [lines, showNeedsReviewOnly]);
 
   useEffect(() => {
     linesRef.current = lines;
@@ -464,11 +474,12 @@ export default function Editor() {
       }
       
       const currentMs = Math.round(audio.currentTime * 1000);
+      currentTimeMsRef.current = currentMs;
       
       const now = performance.now();
-      if (now - lastTimeUpdateRef.current >= 50) {
-        setCurrentTimeMs(currentMs);
-        lastTimeUpdateRef.current = now;
+      if (now - lastDisplayUpdateRef.current >= 250) {
+        setDisplayTimeMs(currentMs);
+        lastDisplayUpdateRef.current = now;
       }
       
       if (isLoopingRef.current) {
@@ -476,8 +487,9 @@ export default function Editor() {
         if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
           if (currentMs >= lineData.endMs) {
             audio.currentTime = lineData.startMs / 1000;
-            setCurrentTimeMs(lineData.startMs);
-            lastTimeUpdateRef.current = now;
+            currentTimeMsRef.current = lineData.startMs;
+            setDisplayTimeMs(lineData.startMs);
+            lastDisplayUpdateRef.current = now;
           }
         }
       }
@@ -793,43 +805,44 @@ export default function Editor() {
       const section = sections.find((s) => s.id === sectionId);
       if (section && section.startMs !== null) {
         const audio = audioRef.current;
-        setCurrentTimeMs(section.startMs);
+        setTimeImmediate(section.startMs);
         if (audio) {
           audio.currentTime = section.startMs / 1000;
         }
       }
-      const firstLineInSection = lines.find((l) => l.sectionId === sectionId);
+      const currentLines = linesRef.current;
+      const firstLineInSection = currentLines.find((l) => l.sectionId === sectionId);
       if (firstLineInSection) {
         setActiveLineId(firstLineInSection.id);
       }
     },
-    [sections, lines]
+    [sections, setTimeImmediate]
   );
 
   const handleLineSelect = useCallback(
     (lineId: string) => {
       setActiveLineId(lineId);
-      const line = lines.find((l) => l.id === lineId);
+      const line = linesRef.current.find((l) => l.id === lineId);
       if (line && line.startMs !== null) {
         const audio = audioRef.current;
-        setCurrentTimeMs(line.startMs);
+        setTimeImmediate(line.startMs);
         if (audio) {
           audio.currentTime = line.startMs / 1000;
         }
       }
     },
-    [lines]
+    [setTimeImmediate]
   );
 
   const handleLinePlay = useCallback(
     (lineId: string) => {
       setActiveLineId(lineId);
-      const line = lines.find((l) => l.id === lineId);
+      const line = linesRef.current.find((l) => l.id === lineId);
       if (line && line.startMs !== null) {
         playAudioAt(line.startMs);
       }
     },
-    [lines, playAudioAt]
+    [playAudioAt]
   );
 
   const handleLineTextChange = useCallback(
@@ -1046,37 +1059,23 @@ export default function Editor() {
       const audio = audioRef.current;
       const maxTime = audioDuration || project?.audioDurationMs || 300000;
       const clampedMs = Math.max(0, Math.min(ms, maxTime));
-      setCurrentTimeMs(clampedMs);
+      setTimeImmediate(clampedMs);
       if (audio) {
         audio.currentTime = clampedMs / 1000;
       }
     },
-    [project, audioDuration]
+    [project, audioDuration, setTimeImmediate]
   );
 
   const handleRewind = useCallback(() => {
     const audio = audioRef.current;
     const currentMs = audio ? Math.round(audio.currentTime * 1000) : 0;
     const newTime = Math.max(0, currentMs - 2000);
-    setCurrentTimeMs(newTime);
+    setTimeImmediate(newTime);
     if (audio) {
       audio.currentTime = newTime / 1000;
     }
-  }, []);
-
-  const handleTimeUpdate = useCallback((audio: HTMLAudioElement) => {
-    const currentMs = Math.round(audio.currentTime * 1000);
-    setCurrentTimeMs(currentMs);
-    
-    if (isLooping && isPlaying) {
-      const lineData = activeLineDataRef.current;
-      if (lineData && lineData.startMs !== null && lineData.endMs !== null) {
-        if (currentMs >= lineData.endMs) {
-          audio.currentTime = lineData.startMs / 1000;
-        }
-      }
-    }
-  }, [isLooping, isPlaying]);
+  }, [setTimeImmediate]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1344,7 +1343,6 @@ export default function Editor() {
           }}
           onCanPlay={() => console.log("Audio can play")}
           onPlay={() => console.log("Audio started playing")}
-          onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
           onLoadedMetadata={(e) => {
             const audio = e.currentTarget;
             setAudioDuration(Math.floor(audio.duration * 1000));
@@ -1388,11 +1386,7 @@ export default function Editor() {
 
             {mobileTab === "lines" && (
               <LineEditor
-                lines={
-                  showNeedsReviewOnly
-                    ? lines.filter((l) => l.needsReview)
-                    : lines
-                }
+                lines={filteredLines}
                 sections={sections}
                 subsections={subsections}
                 activeLineId={activeLineId}
@@ -1415,7 +1409,7 @@ export default function Editor() {
             {mobileTab === "audio" && (
               <div className="h-full p-4 bg-background overflow-auto">
                 <AudioControls
-                  currentTimeMs={currentTimeMs}
+                  currentTimeMs={displayTimeMs}
                   durationMs={audioDuration || project.audioDurationMs || 300000}
                   isPlaying={isPlaying}
                   playbackSpeed={playbackSpeed}
@@ -1483,7 +1477,7 @@ export default function Editor() {
                       style={{
                         width: `${
                           (audioDuration || project.audioDurationMs || 300000) > 0
-                            ? (currentTimeMs / (audioDuration || project.audioDurationMs || 300000)) * 100
+                            ? (displayTimeMs / (audioDuration || project.audioDurationMs || 300000)) * 100
                             : 0
                         }%`,
                       }}
@@ -1491,7 +1485,7 @@ export default function Editor() {
                   </div>
                 </div>
                 <span className="text-xs text-muted-foreground font-mono min-w-[3rem] text-center">
-                  {Math.floor(currentTimeMs / 60000)}:{String(Math.floor((currentTimeMs % 60000) / 1000)).padStart(2, "0")}
+                  {Math.floor(displayTimeMs / 60000)}:{String(Math.floor((displayTimeMs % 60000) / 1000)).padStart(2, "0")}
                 </span>
               </div>
             </div>
@@ -1557,11 +1551,7 @@ export default function Editor() {
 
             <ResizablePanel defaultSize={50} minSize={30}>
               <LineEditor
-                lines={
-                  showNeedsReviewOnly
-                    ? lines.filter((l) => l.needsReview)
-                    : lines
-                }
+                lines={filteredLines}
                 sections={sections}
                 subsections={subsections}
                 activeLineId={activeLineId}
@@ -1587,7 +1577,7 @@ export default function Editor() {
               <div className="h-full flex flex-col bg-card border-l border-border overflow-auto">
                 <div className="p-4 border-b border-border">
                   <AudioControls
-                    currentTimeMs={currentTimeMs}
+                    currentTimeMs={displayTimeMs}
                     durationMs={audioDuration || project.audioDurationMs || 300000}
                     isPlaying={isPlaying}
                     playbackSpeed={playbackSpeed}

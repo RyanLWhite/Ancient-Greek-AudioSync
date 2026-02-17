@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, memo } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -33,7 +33,7 @@ interface SectionListProps {
   lines?: Array<{ sectionId: string }>;
 }
 
-export function SectionList({
+export const SectionList = memo(function SectionList({
   sections,
   activeSectionId,
   onSectionClick,
@@ -339,4 +339,4 @@ export function SectionList({
       </Dialog>
     </div>
   );
-}
+});

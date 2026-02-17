@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, memo } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -71,7 +71,7 @@ interface LineEditorProps {
   onSubsectionExportAudio?: (subsectionId: string) => void;
 }
 
-export function LineEditor({
+export const LineEditor = memo(function LineEditor({
   lines,
   sections,
   subsections,
@@ -688,4 +688,4 @@ export function LineEditor({
       </Dialog>
     </div>
   );
-}
+});
