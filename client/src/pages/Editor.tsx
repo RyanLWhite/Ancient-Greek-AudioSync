@@ -324,6 +324,7 @@ export default function Editor() {
         startMs: override.startMs !== undefined ? override.startMs : line.startMs,
         endMs: override.endMs !== undefined ? override.endMs : line.endMs,
         text: override.text !== undefined ? override.text : line.text,
+        needsReview: override.needsReview !== undefined ? override.needsReview : line.needsReview,
       };
     });
   }, [serverLines, localLineOverrides]);

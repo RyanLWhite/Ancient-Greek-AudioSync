@@ -239,9 +239,12 @@ export const LineEditor = memo(function LineEditor({
                 <TooltipTrigger asChild>
                   <button
                     data-testid={`button-clear-review-${line.id}`}
-                    className="p-0.5 rounded hover:bg-destructive/10 transition-colors"
+                    className="relative z-10 p-0.5 rounded hover:bg-destructive/10 transition-colors"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
+                      e.preventDefault();
                       onLineReviewClear(line.id);
                     }}
                   >
