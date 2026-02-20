@@ -21,6 +21,7 @@ type PendingLineUpdate = {
   startMs?: number | null;
   endMs?: number | null;
   text?: string;
+  needsReview?: boolean;
 };
 
 interface Project {
@@ -886,6 +887,13 @@ export default function Editor() {
     [updateLineOptimistically]
   );
 
+  const handleLineReviewClear = useCallback(
+    (lineId: string) => {
+      updateLineOptimistically(lineId, { needsReview: false });
+    },
+    [updateLineOptimistically]
+  );
+
   const handleLineDelete = useCallback(
     (lineId: string) => {
       deleteLineMutation.mutate(lineId);
@@ -1432,6 +1440,7 @@ export default function Editor() {
                 onLineTimestampChange={handleLineTimestampChange}
                 onLineDelete={handleLineDelete}
                 onLineInsert={handleLineInsert}
+                onLineReviewClear={handleLineReviewClear}
                 onSectionAddLines={handleSectionAddLines}
                 onCreateSubsection={handleCreateSubsection}
                 onSubsectionRename={handleSubsectionRename}
@@ -1584,6 +1593,7 @@ export default function Editor() {
                 onLineTimestampChange={handleLineTimestampChange}
                 onLineDelete={handleLineDelete}
                 onLineInsert={handleLineInsert}
+                onLineReviewClear={handleLineReviewClear}
                 onSectionAddLines={handleSectionAddLines}
                 onCreateSubsection={handleCreateSubsection}
                 onSubsectionRename={handleSubsectionRename}

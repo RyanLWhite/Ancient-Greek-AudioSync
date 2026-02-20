@@ -68,6 +68,7 @@ interface LineEditorProps {
   onSubsectionRename?: (subsectionId: string, newTitle: string) => void;
   onSubsectionDelete?: (subsectionId: string) => void;
   onSubsectionTimestampChange?: (subsectionId: string, field: "startMs" | "endMs", value: number | null) => void;
+  onLineReviewClear: (lineId: string) => void;
   onSubsectionExportAudio?: (subsectionId: string) => void;
 }
 
@@ -86,6 +87,7 @@ export const LineEditor = memo(function LineEditor({
   onSectionAddLines,
   onCreateSubsection,
   onSubsectionRename,
+  onLineReviewClear,
   onSubsectionDelete,
   onSubsectionTimestampChange,
   onSubsectionExportAudio,
@@ -234,10 +236,19 @@ export const LineEditor = memo(function LineEditor({
             </span>
             {line.needsReview && (
               <Tooltip>
-                <TooltipTrigger>
-                  <AlertTriangle className="h-3 w-3 text-destructive/70" />
+                <TooltipTrigger asChild>
+                  <button
+                    data-testid={`button-clear-review-${line.id}`}
+                    className="p-0.5 rounded hover:bg-destructive/10 transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLineReviewClear(line.id);
+                    }}
+                  >
+                    <AlertTriangle className="h-3 w-3 text-destructive/70" />
+                  </button>
                 </TooltipTrigger>
-                <TooltipContent>Needs review</TooltipContent>
+                <TooltipContent>Click to clear review flag</TooltipContent>
               </Tooltip>
             )}
           </div>
