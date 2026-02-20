@@ -404,6 +404,7 @@ export default function Editor() {
             startMs: changes.startMs !== undefined ? changes.startMs : line.startMs,
             endMs: changes.endMs !== undefined ? changes.endMs : line.endMs,
             text: changes.text !== undefined ? changes.text : line.text,
+            needsReview: changes.needsReview !== undefined ? changes.needsReview : line.needsReview,
           };
         });
       });
