@@ -196,7 +196,7 @@ export const AudioControls = memo(function AudioControls({
 
       <div className="mt-3 md:mt-4 pt-3 md:pt-4 border-t border-border hidden sm:block">
         <p className="text-[10px] text-muted-foreground text-center tracking-wide uppercase">
-          Hotkeys: Space = Play · ← = Rewind · S = Start · E = End · ↑↓ = Navigate
+          Hotkeys: Space = Play · ← = Rewind · → = Fast Forward · S = Start · E = End · ↑↓ = Navigate
         </p>
       </div>
     </div>

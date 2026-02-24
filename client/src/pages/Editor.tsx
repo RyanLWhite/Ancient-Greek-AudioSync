@@ -1114,6 +1114,17 @@ export default function Editor() {
     }
   }, [setTimeImmediate]);
 
+  const handleFastForward = useCallback(() => {
+    const audio = audioRef.current;
+    const currentMs = audio ? Math.round(audio.currentTime * 1000) : 0;
+    const maxMs = audioDuration;
+    const newTime = Math.min(maxMs, currentMs + 2000);
+    setTimeImmediate(newTime);
+    if (audio) {
+      audio.currentTime = newTime / 1000;
+    }
+  }, [audioDuration, setTimeImmediate]);
+
   const handlePlayPause = useCallback(() => {
     setIsPlaying((prev) => !prev);
   }, []);
@@ -1139,6 +1150,10 @@ export default function Editor() {
         case "ArrowLeft":
           e.preventDefault();
           handleRewind();
+          break;
+        case "ArrowRight":
+          e.preventDefault();
+          handleFastForward();
           break;
         case "[":
           e.preventDefault();
@@ -1191,6 +1206,7 @@ export default function Editor() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     handleRewind,
+    handleFastForward,
     handleMarkStart,
     handleMarkEnd,
     handleLineSelect,
